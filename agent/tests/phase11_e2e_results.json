@@ -1,0 +1,85 @@
+{
+  "HARDWARE_PROFILE": {
+    "tested_environment": "Development Host (Darwin ARM64) with native linux/arm64 Docker Engine",
+    "target_hardware": "Raspberry Pi 5 (Quad-core Cortex-A76, aarch64 / ARM64)",
+    "cpu_architecture": "arm64",
+    "is_native_arm64": true,
+    "operating_system": "Darwin 25.5.0",
+    "python_version": "3.14.6",
+    "docker_engine": "29.6.1",
+    "docker_compose": "5.2.0",
+    "system_uptime": "22:57  up  6:07, 1 user, load averages: 2.04 2.00 1.83"
+  },
+  "DOCKER_CONTAINERS": {
+    "all_native_arm64": true,
+    "container_architectures": {
+      "dimitri-test-app": "arm64",
+      "dimitri-agent": "arm64",
+      "dimitri-recovery-helper": "arm64",
+      "dimitri-prometheus": "arm64",
+      "dimitri-grafana": "arm64",
+      "dimitri-node-exporter": "arm64"
+    }
+  },
+  "BOOT_RECOVERY_SYSTEMD": {
+    "unit_file_present": true,
+    "has_restart_on_failure": true,
+    "service_name": "dimitri.service"
+  },
+  "HEALTH_CHECK": {
+    "all_services_healthy": true,
+    "active_prometheus_targets_up": 4,
+    "total_prometheus_targets": 4
+  },
+  "INFRASTRUCTURE_RECOVERY": {
+    "restart_helper_healthy": true,
+    "post_recovery_health": true
+  },
+  "CODE_ERROR_AND_STAGING": {
+    "diagnosis_and_patch_generated": true,
+    "staging_verdict": "STAGING_VALIDATED"
+  },
+  "SQLITE_PERSISTENCE": {
+    "persistence_verified": true,
+    "database_file": "/Users/naralanaveen/.gemini/antigravity-ide/scratch/dimitri/agent/data/dimitri.db"
+  },
+  "RESOURCE_PROFILE": {
+    "dimitri-agent": {
+      "cpu": "0.32%",
+      "memory": "43.25MiB / 7.75GiB"
+    },
+    "dimitri-recovery-helper": {
+      "cpu": "0.34%",
+      "memory": "40.22MiB / 7.75GiB"
+    },
+    "dimitri-test-app": {
+      "cpu": "0.29%",
+      "memory": "37.05MiB / 7.75GiB"
+    },
+    "dimitri-grafana": {
+      "cpu": "0.05%",
+      "memory": "64.26MiB / 7.75GiB"
+    },
+    "dimitri-prometheus": {
+      "cpu": "0.00%",
+      "memory": "59.46MiB / 7.75GiB"
+    },
+    "dimitri-node-exporter": {
+      "cpu": "0.00%",
+      "memory": "15.83MiB / 7.75GiB"
+    }
+  },
+  "SECURITY_AUDIT": {
+    "agent_non_root": true,
+    "app_non_root": true,
+    "isolated_recovery_helper": true,
+    "loopback_port_bindings": true,
+    "source_read_only_mount": true
+  },
+  "TESTS_NOT_PERFORMED": {
+    "smtp_live_delivery": "SMTP_LIVE_TEST_NOT_PERFORMED (No live external SMTP relay configured; local dry-run sanitizer verified)",
+    "physical_power_loss": "POWER_FAILURE_TEST_NOT_PERFORMED (Physical power disconnect test not safe on active development host; systemd boot unit verified)",
+    "24_hour_continuous_run": "LONG_RUN_24H_NOT_PERFORMED (Ran continuous automated test duration ~15 minutes; no memory leaks or crashes observed)"
+  },
+  "OVERALL_STATUS": "PASS"
+}

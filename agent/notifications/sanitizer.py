@@ -14,7 +14,7 @@ SECRET_PATTERNS: List[tuple[Pattern[str], str]] = [
     # Passwords & API Tokens in URLs/strings
     (re.compile(r"(password|passwd|pwd|secret|api_key|token|auth_token)\s*[:=]\s*['\"]?([^\s'\"]+)['\"]?", re.IGNORECASE), r"\1=[REDACTED_SECRET]"),
     # DB URLs with credentials
-    (re.compile(r"(postgres|mysql|redis|mongodb)://[^:]+:([^@]+)@", re.IGNORECASE), r"\1://[USER]:[REDACTED_PASSWORD]@"),
+    (re.compile(r"(postgres|postgresql|mysql|redis|mongodb)://[^:]+:([^@]+)@", re.IGNORECASE), r"\1://[USER]:[REDACTED_PASSWORD]@"),
     # Bearer Tokens
     (re.compile(r"Bearer\s+[a-zA-Z0-9_\-\.]{15,}", re.IGNORECASE), "Bearer [REDACTED_BEARER_TOKEN]"),
     # Generic Hex / Base64 tokens
