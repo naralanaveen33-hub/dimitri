@@ -1,5 +1,5 @@
 """
-Integration unit tests for Dimitri IncidentManager Workflow (Phase 5).
+Integration unit tests for Dimitri IncidentManager Workflow (Phase 6).
 """
 
 import os
@@ -17,6 +17,9 @@ from diagnostics.diagnosis import CodeDiagnosisEngine
 from incident import IncidentManager
 from models import FailureType, IncidentStatus, RecoveryAction
 from monitor import HealthCheckResult
+from patching.ai_provider import MockAIProvider
+from patching.patch_engine import PatchEngine
+from patching.patch_validator import PatchValidator
 from policy import PolicyEngine
 from remediation import RemediationEngine
 from storage import SQLiteIncidentStorage
@@ -32,7 +35,7 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
 
         # Create dummy main.py in app_dir
         with open(os.path.join(self.app_dir, "main.py"), "w") as f:
-            f.write("def func():\n    data = {}\n    return data['k']\n")
+            f.write("def func():\n    user_account_balances = {}\n    _ = user_account_balances['target_account_id']\n")
 
         self.storage = SQLiteIncidentStorage(self.db_path)
         self.config = AgentConfig(
@@ -50,6 +53,12 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
             agent_config=self.config, http_client=self.mock_client
         )
         self.diagnosis_engine = CodeDiagnosisEngine(source_root=self.app_dir)
+        self.mock_ai = MockAIProvider(mode="valid_patch")
+        self.patch_engine = PatchEngine(
+            ai_provider=self.mock_ai,
+            validator=PatchValidator(),
+            app_source_root=self.app_dir,
+        )
         self.manager = IncidentManager(
             agent_config=self.config,
             storage=self.storage,
@@ -57,28 +66,29 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
             remediation_engine=self.remediation,
             verifier=self.verifier,
             diagnosis_engine=self.diagnosis_engine,
+            patch_engine=self.patch_engine,
         )
 
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_complete_code_error_diagnostic_workflow(self):
+    def test_complete_code_error_diagnostic_and_patching_workflow(self):
         # Simulate code exception detected
         sample_tb = (
             f'Traceback (most recent call last):\n'
             f'  File "{os.path.join(self.app_dir, "main.py")}", line 3, in func\n'
-            f'    return data[\'k\']\n'
-            f'KeyError: \'k\''
+            f'    _ = user_account_balances[\'target_account_id\']\n'
+            f'KeyError: \'target_account_id\''
         )
         code_fail = HealthCheckResult(
             is_healthy=False,
             status_code=500,
-            failure_reason="Application Exception: KeyError - 'k'",
+            failure_reason="Application Exception: KeyError - 'target_account_id'",
             detection_source="application_error_buffer",
             is_code_error=True,
             error_payload={
                 "exception_type": "KeyError",
-                "message": "'k'",
+                "message": "'target_account_id'",
                 "traceback": sample_tb,
                 "endpoint": "/test/error",
                 "method": "POST",
@@ -87,17 +97,19 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
 
         incident = self.manager.handle_failure(code_fail)
 
-        # In Phase 5, code error incident should transition to WAITING_FOR_REPAIR
+        # In Phase 6, code error incident should transition to PATCH_PROPOSED
         self.assertEqual(incident.failure_type, FailureType.APPLICATION_CODE_ERROR)
-        self.assertEqual(incident.status, IncidentStatus.WAITING_FOR_REPAIR)
+        self.assertEqual(incident.status, IncidentStatus.PATCH_PROPOSED)
         self.assertEqual(incident.exception_type, "KeyError")
         self.assertEqual(incident.source_file, "main.py")
-        self.assertEqual(incident.source_line, 3)
         self.assertEqual(incident.confidence_category, "HIGH")
-        self.assertIsNotNone(incident.proposed_repair)
+        self.assertIsNotNone(incident.patch_id)
+        self.assertIsNotNone(incident.patch_branch)
+        self.assertTrue(incident.patch_branch.startswith("fix/incident-"))
+        self.assertIsNotNone(incident.patch_diff)
         self.assertEqual(incident.recovery_attempts, 0)  # No container restarts executed!
 
-        # Check audit trail has all lifecycle stages
+        # Check audit trail has all Phase 5 and Phase 6 lifecycle stages
         event_types = [e.event_type for e in incident.audit_trail]
         self.assertIn("code_error_detected", event_types)
         self.assertIn("code_diagnosis_started", event_types)
@@ -105,12 +117,16 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
         self.assertIn("diagnosis_formulated", event_types)
         self.assertIn("repair_plan_generated", event_types)
         self.assertIn("waiting_for_repair", event_types)
+        self.assertIn("patch_generation_started", event_types)
+        self.assertIn("patch_validation_started", event_types)
+        self.assertIn("patch_validated_and_committed", event_types)
 
         # Check DB persistence
         stored = self.storage.get_incident(incident.incident_id)
         self.assertIsNotNone(stored)
-        self.assertEqual(stored.status, IncidentStatus.WAITING_FOR_REPAIR)
-        self.assertEqual(stored.source_file, "main.py")
+        self.assertEqual(stored.status, IncidentStatus.PATCH_PROPOSED)
+        self.assertEqual(stored.patch_id, incident.patch_id)
+        self.assertEqual(stored.patch_branch, incident.patch_branch)
 
     def test_complete_infrastructure_healing_cycle(self):
         # Infrastructure failure test

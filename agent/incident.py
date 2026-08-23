@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 5)
-Incident Manager & Autonomous Diagnostics Coordinator
+Dimitri — Self-Healing Server (Phase 6)
+Incident Manager & Autonomous Diagnostics / Patching Coordinator
 """
 
 import datetime
@@ -19,6 +19,9 @@ from metrics import (
     INCIDENTS_ACTIVE,
     INCIDENTS_TOTAL,
     INCIDENT_RESOLUTION_SECONDS,
+    PATCHES_GENERATED_TOTAL,
+    PATCHES_REJECTED_TOTAL,
+    PATCHES_VALIDATED_TOTAL,
     RECOVERIES_FAILED_TOTAL,
     RECOVERIES_SUCCESSFUL_TOTAL,
     RECOVERY_ATTEMPTS_TOTAL,
@@ -32,6 +35,7 @@ from models import (
     RecoveryAction,
 )
 from monitor import HealthCheckResult
+from patching.patch_engine import PatchEngine
 from policy import PolicyEngine
 from remediation import RemediationEngine
 from storage import IncidentStorage, SQLiteIncidentStorage
@@ -41,7 +45,7 @@ logger = logging.getLogger("dimitri.incident")
 
 
 class IncidentManager:
-    """Coordinates self-healing recovery and code diagnostics for Dimitri."""
+    """Coordinates self-healing recovery, code diagnostics, and AI patch generation."""
 
     def __init__(
         self,
@@ -51,6 +55,7 @@ class IncidentManager:
         remediation_engine: Optional[RemediationEngine] = None,
         verifier: Optional[RecoveryVerifier] = None,
         diagnosis_engine: Optional[CodeDiagnosisEngine] = None,
+        patch_engine: Optional[PatchEngine] = None,
     ) -> None:
         self.config = agent_config or default_config
         self.storage = storage or SQLiteIncidentStorage(self.config.sqlite_db_path)
@@ -58,6 +63,7 @@ class IncidentManager:
         self.remediation_engine = remediation_engine or RemediationEngine(self.config)
         self.verifier = verifier or RecoveryVerifier(self.config)
         self.diagnosis_engine = diagnosis_engine or CodeDiagnosisEngine()
+        self.patch_engine = patch_engine or PatchEngine()
 
     def handle_failure(self, health_result: HealthCheckResult) -> Incident:
         """Route failure to either Code Diagnostics or Infrastructure Recovery."""
@@ -148,7 +154,6 @@ class IncidentManager:
         )
         self.storage.save_incident(incident)
 
-        # Update telemetry
         CODE_DIAGNOSES_TOTAL.labels(service=service, confidence_category=diagnosis.confidence_category).inc()
         if diagnosis.confidence >= 0.90:
             CODE_DIAGNOSES_HIGH_CONFIDENCE_TOTAL.labels(service=service).inc()
@@ -164,20 +169,96 @@ class IncidentManager:
             details={"steps_count": len(diagnosis.repair_plan.steps)},
         )
 
-        # 6. Final State for Phase 5: WAITING_FOR_REPAIR (NO automatic code modification!)
+        # 6. Transition to WAITING_FOR_REPAIR
         incident.transition_to(
             new_status=IncidentStatus.WAITING_FOR_REPAIR,
             event_type="waiting_for_repair",
-            result="AWAITING_HUMAN_OR_FUTURE_AI_REPAIR",
-            details={"safety_notice": "No automatic code modification permitted in Phase 5."},
+            result="READY_FOR_PATCH_GENERATION",
+            details={"safety_notice": "Awaiting safe isolated patch generation."},
         )
         self.storage.save_incident(incident)
-        logger.info(
-            "Incident %s Diagnosis Complete: root_cause=%s (Confidence: %.2f) -> Status: WAITING_FOR_REPAIR",
-            incident.incident_id,
-            diagnosis.root_cause,
-            diagnosis.confidence,
+
+        # 7. Execute Phase 6 Safe Patch Generation Pipeline
+        source_snippet = diagnosis.source_context.formatted_snippet if diagnosis.source_context else ""
+        self.generate_patch_for_incident(incident, source_snippet)
+
+        return incident
+
+    def generate_patch_for_incident(
+        self, incident: Incident, source_snippet: str = ""
+    ) -> Incident:
+        """
+        Execute Phase 6 AI Patch Generation, Multi-Stage Validation, and Isolated Git Commit.
+        """
+        service = incident.service
+        target_file = incident.source_file or "main.py"
+        exc_type = incident.exception_type or "UnknownError"
+        exc_msg = (incident.error_details or {}).get("message", "")
+        root_cause = incident.diagnosis or "Unspecified code defect"
+
+        # Transition to PATCH_GENERATING
+        incident.transition_to(
+            new_status=IncidentStatus.PATCH_GENERATING,
+            event_type="patch_generation_started",
+            details={"target_file": target_file, "exception_type": exc_type},
         )
+        self.storage.save_incident(incident)
+        PATCHES_GENERATED_TOTAL.labels(service=service).inc()
+
+        # Call Patch Engine
+        patch_result = self.patch_engine.generate_and_validate_patch(
+            incident_id=incident.incident_id,
+            target_file=target_file,
+            exception_type=exc_type,
+            error_message=exc_msg,
+            root_cause=root_cause,
+            source_context_snippet=source_snippet,
+        )
+
+        # Transition to PATCH_VALIDATING
+        incident.transition_to(
+            new_status=IncidentStatus.PATCH_VALIDATING,
+            event_type="patch_validation_started",
+            details={"is_valid": patch_result.validation_report.is_valid},
+        )
+
+        if patch_result.is_success and patch_result.patch:
+            # Patch Approved
+            incident.patch_id = patch_result.patch.patch_id
+            incident.patch_branch = patch_result.branch_name
+            incident.patch_diff = patch_result.patch.unified_diff
+            incident.patch_validation_report = patch_result.validation_report.model_dump()
+
+            incident.transition_to(
+                new_status=IncidentStatus.PATCH_PROPOSED,
+                event_type="patch_validated_and_committed",
+                result="ISOLATED_BRANCH_COMMITTED",
+                details={
+                    "patch_id": patch_result.patch.patch_id,
+                    "branch_name": patch_result.branch_name,
+                    "commit_sha": patch_result.commit_sha,
+                },
+            )
+            PATCHES_VALIDATED_TOTAL.labels(service=service).inc()
+            logger.info(
+                "Incident %s: Patch %s PROPOSED on isolated branch %s",
+                incident.incident_id,
+                patch_result.patch.patch_id,
+                patch_result.branch_name,
+            )
+        else:
+            # Patch Rejected
+            incident.patch_validation_report = patch_result.validation_report.model_dump()
+            incident.transition_to(
+                new_status=IncidentStatus.PATCH_REJECTED,
+                event_type="patch_validation_failed",
+                result="REJECTED_BY_VALIDATOR",
+                details={"errors": patch_result.validation_report.errors},
+            )
+            PATCHES_REJECTED_TOTAL.labels(service=service).inc()
+            logger.warning("Incident %s: Patch REJECTED: %s", incident.incident_id, patch_result.message)
+
+        self.storage.save_incident(incident)
         return incident
 
     def _handle_infrastructure_failure(self, health_result: HealthCheckResult) -> Incident:

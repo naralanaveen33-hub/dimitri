@@ -1,5 +1,5 @@
 # ==============================================================================
-# Dimitri Self-Healing Agent - Dockerfile (Phase 5)
+# Dimitri Self-Healing Agent - Dockerfile (Phase 6)
 # ==============================================================================
 
 FROM python:3.12-slim AS runtime
@@ -7,6 +7,9 @@ FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
+
+# Install git for workspace management
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
 # Create unprivileged application user
 RUN groupadd -g 10001 appgroup && \
@@ -21,6 +24,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY diagnostics/ ./diagnostics/
+COPY patching/ ./patching/
 COPY *.py .
 
 USER 10001:10001

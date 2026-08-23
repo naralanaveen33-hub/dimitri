@@ -1,5 +1,5 @@
 """
-Dimitri — Self-Healing Server (Phase 5)
+Dimitri — Self-Healing Server (Phase 6)
 Data Models & State Machine Definitions
 """
 
@@ -23,6 +23,10 @@ class IncidentStatus(str, Enum):
     DIAGNOSIS_COMPLETE = "DIAGNOSIS_COMPLETE"
     REPAIR_PROPOSED = "REPAIR_PROPOSED"
     WAITING_FOR_REPAIR = "WAITING_FOR_REPAIR"
+    PATCH_GENERATING = "PATCH_GENERATING"
+    PATCH_VALIDATING = "PATCH_VALIDATING"
+    PATCH_PROPOSED = "PATCH_PROPOSED"
+    PATCH_REJECTED = "PATCH_REJECTED"
     RECOVERING = "RECOVERING"
     VERIFYING = "VERIFYING"
     RESOLVED = "RESOLVED"
@@ -43,6 +47,7 @@ class RecoveryAction(str, Enum):
     RESTART_CONTAINER = "restart_container"
     RETRY_HEALTH_CHECK = "retry_health_check"
     PROPOSE_CODE_REPAIR = "propose_code_repair"
+    GENERATE_AI_PATCH = "generate_ai_patch"
     NOOP = "noop"
 
 
@@ -102,6 +107,12 @@ class Incident(BaseModel):
     risk_level: Optional[str] = None
     proposed_repair: Optional[Dict[str, Any]] = None
     evidence_data: Optional[Dict[str, Any]] = None
+
+    # Phase 6 AI Patching fields
+    patch_id: Optional[str] = None
+    patch_branch: Optional[str] = None
+    patch_diff: Optional[str] = None
+    patch_validation_report: Optional[Dict[str, Any]] = None
 
     # Lifecycle Timestamps
     created_at: datetime.datetime = Field(

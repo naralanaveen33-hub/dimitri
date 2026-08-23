@@ -1,5 +1,5 @@
 """
-Dimitri — Self-Healing Server (Phase 5)
+Dimitri — Self-Healing Server (Phase 6)
 SQLite Incident Ledger & Persistence Layer with Automatic Schema Migration
 """
 
@@ -81,6 +81,10 @@ class SQLiteIncidentStorage(IncidentStorage):
                     risk_level TEXT,
                     proposed_repair TEXT,
                     evidence_data TEXT,
+                    patch_id TEXT,
+                    patch_branch TEXT,
+                    patch_diff TEXT,
+                    patch_validation_report TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     resolved_at TEXT,
@@ -104,6 +108,10 @@ class SQLiteIncidentStorage(IncidentStorage):
                 ("risk_level", "TEXT"),
                 ("proposed_repair", "TEXT"),
                 ("evidence_data", "TEXT"),
+                ("patch_id", "TEXT"),
+                ("patch_branch", "TEXT"),
+                ("patch_diff", "TEXT"),
+                ("patch_validation_report", "TEXT"),
             ]
 
             for col_name, col_type in new_columns:
@@ -145,8 +153,9 @@ class SQLiteIncidentStorage(IncidentStorage):
                     recovery_action, recovery_attempts, exception_type, traceback_str,
                     source_file, source_line, source_function, confidence,
                     confidence_category, risk_level, proposed_repair, evidence_data,
+                    patch_id, patch_branch, patch_diff, patch_validation_report,
                     created_at, updated_at, resolved_at, audit_trail
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     incident.incident_id,
@@ -170,6 +179,10 @@ class SQLiteIncidentStorage(IncidentStorage):
                     incident.risk_level,
                     json.dumps(incident.proposed_repair) if incident.proposed_repair else None,
                     json.dumps(incident.evidence_data) if incident.evidence_data else None,
+                    incident.patch_id,
+                    incident.patch_branch,
+                    incident.patch_diff,
+                    json.dumps(incident.patch_validation_report) if incident.patch_validation_report else None,
                     incident.created_at.isoformat(),
                     incident.updated_at.isoformat(),
                     incident.resolved_at.isoformat() if incident.resolved_at else None,
@@ -205,6 +218,10 @@ class SQLiteIncidentStorage(IncidentStorage):
             risk_level=row["risk_level"] if "risk_level" in keys else None,
             proposed_repair=json.loads(row["proposed_repair"]) if ("proposed_repair" in keys and row["proposed_repair"]) else None,
             evidence_data=json.loads(row["evidence_data"]) if ("evidence_data" in keys and row["evidence_data"]) else None,
+            patch_id=row["patch_id"] if "patch_id" in keys else None,
+            patch_branch=row["patch_branch"] if "patch_branch" in keys else None,
+            patch_diff=row["patch_diff"] if "patch_diff" in keys else None,
+            patch_validation_report=json.loads(row["patch_validation_report"]) if ("patch_validation_report" in keys and row["patch_validation_report"]) else None,
             created_at=datetime.datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.datetime.fromisoformat(row["updated_at"]),
             resolved_at=datetime.datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
@@ -228,7 +245,7 @@ class SQLiteIncidentStorage(IncidentStorage):
                 """
                 SELECT * FROM incidents 
                 WHERE service = ? 
-                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR')
+                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR', 'PATCH_PROPOSED', 'PATCH_REJECTED')
                 ORDER BY created_at DESC LIMIT 1
                 """,
                 (service,),

@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 5)
-Prometheus Self-Healing & Code Diagnostics Metrics Registry
+Dimitri — Self-Healing Server (Phase 6)
+Prometheus Self-Healing, Code Diagnostics & Patching Metrics Registry
 """
 
 from prometheus_client import (
@@ -83,6 +83,28 @@ CODE_DIAGNOSES_HIGH_CONFIDENCE_TOTAL = Counter(
 CODE_DIAGNOSES_LOW_CONFIDENCE_TOTAL = Counter(
     "dimitri_code_diagnoses_low_confidence_total",
     "Total low confidence (< 0.70 / uncertain) code diagnoses",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+# Phase 6 AI Patch Generation Metrics
+PATCHES_GENERATED_TOTAL = Counter(
+    "dimitri_patches_generated_total",
+    "Total AI code patches generated",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PATCHES_VALIDATED_TOTAL = Counter(
+    "dimitri_patches_validated_total",
+    "Total AI code patches that passed all security and syntax validations",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PATCHES_REJECTED_TOTAL = Counter(
+    "dimitri_patches_rejected_total",
+    "Total AI code patches rejected due to validation or security errors",
     ["service"],
     registry=AGENT_REGISTRY,
 )
