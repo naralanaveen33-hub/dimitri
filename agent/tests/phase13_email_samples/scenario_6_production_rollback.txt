@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [ROLLBACK SUCCESSFUL] | Severity: INFO
 ================================================================================
-INCIDENT:    INC-2026-000106
+Incident ID:    INC-2026-000106
 TITLE:       Automatic Rollback Completed Successfully
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Production
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -66,3 +66,7 @@ Severity:            INFO
 Detection Method:    Health Probe / Telemetry
 Deployment ID:       PROD-DEP-1787504940-88129B
 Rollback ID:         PROD-RB-1787504950-D5ABF2
+Additional Context:
+  • restored_image: dimitri-app:repair-inc-2026-000105-4f8cde93
+  • rollback_id: PROD-RB-1787504950-D5ABF2
+  • deployment_id: PROD-DEP-1787504940-88129B

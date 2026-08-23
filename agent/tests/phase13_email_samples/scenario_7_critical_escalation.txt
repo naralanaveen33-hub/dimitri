@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [CRITICAL] | Severity: CRITICAL
 ================================================================================
-INCIDENT:    INC-2026-000107
+Incident ID:    INC-2026-000107
 TITLE:       Critical Production Escalation — Manual Intervention Required
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Production
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -33,7 +33,7 @@ CURRENT STATE:
   RED — Manual engineer intervention required.
 
 DO I NEED TO DO ANYTHING?
-  Immediate engineer intervention required to investigate container or host state.
+  Immediate human intervention is required to investigate container or host state.
 
 ACTIONS:
   [INVESTIGATE INCIDENT]: http://127.0.0.1:8001/incidents/INC-2026-000107
@@ -67,3 +67,6 @@ Container Name:      dimitri-test-app
 Container ID:        N/A
 Docker Image:        N/A
 Image Digest:        N/A
+Additional Context:
+  • trigger_reason: Rollback container start failed: Docker daemon out of memory error.
+  • container_name: dimitri-test-app

@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [DEPLOYMENT SUCCESSFUL] | Severity: INFO
 ================================================================================
-INCIDENT:    INC-2026-000105
+Incident ID:    INC-2026-000105
 TITLE:       Production Deployment Validated & Operational
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Production
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -71,3 +71,9 @@ Git Branch:          main
 Git Commit:          4f8cde93
 Approval ID:         APP-1787504850-7F129B
 Deployment ID:       PROD-DEP-1787504900-A91B2C
+Additional Context:
+  • candidate_image: dimitri-app:repair-inc-2026-000105-4f8cde93
+  • deployment_id: PROD-DEP-1787504900-A91B2C
+  • approval_id: APP-1787504850-7F129B
+  • container_name: dimitri-test-app
+  • git_commit: 4f8cde93

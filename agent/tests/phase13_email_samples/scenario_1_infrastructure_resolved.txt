@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [RESOLVED] | Severity: INFO
 ================================================================================
-INCIDENT:    INC-2026-000101
+Incident ID:    INC-2026-000101
 TITLE:       Your application is healthy again
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Production
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -72,3 +72,11 @@ Container Name:      dimitri-test-app
 Container ID:        cfa3e3790cc94819
 Docker Image:        dimitri-test-app:latest
 Image Digest:        N/A
+Additional Context:
+  • container_name: dimitri-test-app
+  • container_id: cfa3e3790cc94819
+  • docker_image: dimitri-test-app:latest
+  • recovery_action: Container restart via recovery helper
+  • recovery_duration_seconds: 3.58
+  • dashboard_url: http://127.0.0.1:3000
+  • incident_url: http://127.0.0.1:8001/incidents/INC-2026-000101

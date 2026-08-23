@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [CODE ERROR DETECTED] | Severity: WARNING
 ================================================================================
-INCIDENT:    INC-2026-000102
+Incident ID:    INC-2026-000102
 TITLE:       Application Code Error Diagnosed (KeyError)
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Production
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -67,6 +67,16 @@ Exception Type:      KeyError
 Exception Message:   'target_account_id'
 Source Location:     app/main.py:153 in execute_transaction()
 Confidence Score:    0.95 (HIGH)
+Additional Context:
+  • exception_type: KeyError
+  • exception_message: 'target_account_id'
+  • source_file: app/main.py
+  • source_line: 153
+  • source_function: execute_transaction
+  • confidence_score: 0.95
+  • confidence_category: HIGH
+  • observed_facts: KeyError occurred at app/main.py:153 during POST /test/error.
+  • dimitri_inference: The failure was caused by direct dictionary key access without validation.
 
 --- 5. OBSERVED FACTS VS DIMITRI INFERENCE ---
 Observed Facts:

@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [STAGING VALIDATED] | Severity: INFO
 ================================================================================
-INCIDENT:    INC-2026-000104
+Incident ID:    INC-2026-000104
 TITLE:       Code Repair Validated in Staging Environment
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Staging
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -70,3 +70,9 @@ Image Digest:        N/A
 Git Branch:          fix/incident-inc-2026-000104
 Git Commit:          8a92d0a2
 Patch ID:            PATCH-2026-000104-01
+Additional Context:
+  • container_name: dimitri-staging-app
+  • docker_image: dimitri-app:repair-inc-2026-000104-8a92d0a2
+  • patch_id: PATCH-2026-000104-01
+  • git_commit: 8a92d0a2
+  • git_branch: fix/incident-inc-2026-000104

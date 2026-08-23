@@ -55,6 +55,10 @@ htmlcov/
 *.log
 *.sqlite
 *.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
 logs/
 data/
 

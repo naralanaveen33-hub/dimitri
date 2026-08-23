@@ -1,12 +1,12 @@
 ================================================================================
-DIMITRI — SELF-HEALING SERVER
+DIMITRI SELF-HEALING SERVER ALERT
 Status: [ACTION REQUIRED] | Severity: WARNING
 ================================================================================
-INCIDENT:    INC-2026-000103
+Incident ID:    INC-2026-000103
 TITLE:       Administrator Approval Required for Code Repair
 APPLICATION: Dimitri Test Application
 ENVIRONMENT: Production
-TIMESTAMP:   2026-08-23 18:01:46 UTC
+TIMESTAMP:   2026-08-23 18:10:46 UTC
 --------------------------------------------------------------------------------
 
 --- 1. HUMAN / ADMIN SUMMARY ---
@@ -68,6 +68,28 @@ Exception Message:   'target_account_id'
 Source Location:     app/main.py:153 in execute_transaction()
 Patch ID:            PATCH-2026-000103-01
 Approval ID:         APP-1787504820-E8291A
+Additional Context:
+  • patch_id: PATCH-2026-000103-01
+  • approval_id: APP-1787504820-E8291A
+  • exception_type: KeyError
+  • exception_message: 'target_account_id'
+  • source_file: app/main.py
+  • source_line: 153
+  • source_function: execute_transaction
+  • patch_explanation: Safely validate target_account_id existence with payload.get() and default fallback.
+  • patch_before_snippet: account_id = payload["target_account_id"]
+  • patch_after_snippet: account_id = payload.get("target_account_id", "")
+if not account_id:
+    raise HTTPException(status_code=400, detail="Missing target_account_id")
+  • patch_diff: --- a/app/main.py
++++ b/app/main.py
+@@ -153,1 +153,3 @@
+-    account_id = payload["target_account_id"]
++    account_id = payload.get("target_account_id", "")
++    if not account_id:
++        raise HTTPException(status_code=400, detail="Missing target_account_id")
+  • approval_url: http://127.0.0.1:8001/approvals/APP-1787504820-E8291A
+  • incident_url: http://127.0.0.1:8001/incidents/INC-2026-000103
 
 --- 6. CODE REPAIR PROPOSAL / DIFF ---
 Explanation: Safely validate target_account_id existence with payload.get() and default fallback.
