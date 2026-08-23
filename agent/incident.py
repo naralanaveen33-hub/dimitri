@@ -39,6 +39,8 @@ from patching.patch_engine import PatchEngine
 from policy import PolicyEngine
 from remediation import RemediationEngine
 from storage import IncidentStorage, SQLiteIncidentStorage
+from validation.models import ValidationVerdict
+from validation.pipeline import PatchValidationPipeline
 from verifier import RecoveryVerifier
 
 logger = logging.getLogger("dimitri.incident")
@@ -56,14 +58,20 @@ class IncidentManager:
         verifier: Optional[RecoveryVerifier] = None,
         diagnosis_engine: Optional[CodeDiagnosisEngine] = None,
         patch_engine: Optional[PatchEngine] = None,
+        validation_pipeline: Optional[PatchValidationPipeline] = None,
     ) -> None:
         self.config = agent_config or default_config
         self.storage = storage or SQLiteIncidentStorage(self.config.sqlite_db_path)
         self.policy_engine = policy_engine or PolicyEngine()
         self.remediation_engine = remediation_engine or RemediationEngine(self.config)
         self.verifier = verifier or RecoveryVerifier(self.config)
-        self.diagnosis_engine = diagnosis_engine or CodeDiagnosisEngine()
-        self.patch_engine = patch_engine or PatchEngine()
+        self.diagnosis_engine = diagnosis_engine or CodeDiagnosisEngine(
+            source_root=self.config.app_source_root
+        )
+        self.patch_engine = patch_engine or PatchEngine(
+            app_source_root=self.config.app_source_root
+        )
+        self.validation_pipeline = validation_pipeline or PatchValidationPipeline()
 
     def handle_failure(self, health_result: HealthCheckResult) -> Incident:
         """Route failure to either Code Diagnostics or Infrastructure Recovery."""
@@ -246,6 +254,51 @@ class IncidentManager:
                 patch_result.patch.patch_id,
                 patch_result.branch_name,
             )
+
+            # Phase 7: Automated Patch Testing & Sandbox Validation
+            incident.transition_to(
+                new_status=IncidentStatus.PATCH_TESTING,
+                event_type="patch_testing_started",
+                details={"patch_id": patch_result.patch.patch_id},
+            )
+            self.storage.save_incident(incident)
+
+            val_report = self.validation_pipeline.validate_patch(
+                incident_id=incident.incident_id,
+                patch=patch_result.patch,
+                app_source_dir=self.config.app_source_root,
+                exception_type=incident.exception_type or "UnknownException",
+            )
+            incident.sandbox_validation_report = val_report.model_dump()
+
+            if val_report.result == ValidationVerdict.PATCH_ACCEPTED:
+                incident.transition_to(
+                    new_status=IncidentStatus.PATCH_ACCEPTED,
+                    event_type="patch_sandbox_validation_passed",
+                    result="PATCH_ACCEPTED",
+                    details={
+                        "patch_id": patch_result.patch.patch_id,
+                        "stages": [s.model_dump() for s in val_report.stage_results],
+                    },
+                )
+                logger.info(
+                    "Incident %s: Patch %s ACCEPTED by automated validation pipeline",
+                    incident.incident_id,
+                    patch_result.patch.patch_id,
+                )
+            else:
+                incident.transition_to(
+                    new_status=IncidentStatus.PATCH_REJECTED,
+                    event_type="patch_sandbox_validation_failed",
+                    result="PATCH_REJECTED",
+                    details={"reasons": val_report.failure_reasons},
+                )
+                logger.warning(
+                    "Incident %s: Patch %s REJECTED during sandbox testing: %s",
+                    incident.incident_id,
+                    patch_result.patch.patch_id,
+                    val_report.failure_reasons,
+                )
         else:
             # Patch Rejected
             incident.patch_validation_report = patch_result.validation_report.model_dump()

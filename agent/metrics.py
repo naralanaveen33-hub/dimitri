@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 6)
-Prometheus Self-Healing, Code Diagnostics & Patching Metrics Registry
+Dimitri — Self-Healing Server (Phase 7)
+Prometheus Self-Healing, Diagnostics, Patching & Sandbox Validation Metrics
 """
 
 from prometheus_client import (
@@ -97,14 +97,58 @@ PATCHES_GENERATED_TOTAL = Counter(
 
 PATCHES_VALIDATED_TOTAL = Counter(
     "dimitri_patches_validated_total",
-    "Total AI code patches that passed all security and syntax validations",
+    "Total AI code patches that passed initial gatekeeper validation",
     ["service"],
     registry=AGENT_REGISTRY,
 )
 
 PATCHES_REJECTED_TOTAL = Counter(
     "dimitri_patches_rejected_total",
-    "Total AI code patches rejected due to validation or security errors",
+    "Total AI code patches rejected due to initial validation errors",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+# Phase 7 Patch Validation & Sandbox Metrics
+PATCH_VALIDATION_TOTAL = Counter(
+    "dimitri_patch_validation_total",
+    "Total candidate patches evaluated through the validation pipeline",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PATCH_VALIDATION_SUCCESS_TOTAL = Counter(
+    "dimitri_patch_validation_success_total",
+    "Total candidate patches accepted after passing all sandbox test stages",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PATCH_VALIDATION_FAILURE_TOTAL = Counter(
+    "dimitri_patch_validation_failure_total",
+    "Total candidate patches rejected during sandbox or test execution",
+    ["service", "stage"],
+    registry=AGENT_REGISTRY,
+)
+
+PATCH_TEST_DURATION_SECONDS = Histogram(
+    "dimitri_patch_test_duration_seconds",
+    "Time taken to execute complete patch test and sandbox validation pipeline",
+    ["service"],
+    registry=AGENT_REGISTRY,
+    buckets=(1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0),
+)
+
+PATCH_SANDBOX_FAILURES_TOTAL = Counter(
+    "dimitri_patch_sandbox_failures_total",
+    "Total sandbox container boot or runtime health probe failures",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PATCH_REGRESSION_FAILURES_TOTAL = Counter(
+    "dimitri_patch_regression_failures_total",
+    "Total bug fix reproducer or test regression failures",
     ["service"],
     registry=AGENT_REGISTRY,
 )

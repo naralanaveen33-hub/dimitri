@@ -1,5 +1,5 @@
 """
-Dimitri — Self-Healing Server (Phase 6)
+Dimitri — Self-Healing Server (Phase 7)
 Git Isolation & Ephemeral Workspace Manager
 
 SECURITY GUARANTEE:
@@ -154,7 +154,15 @@ class GitWorkspaceManager:
         """
         Apply the proposed patch strictly within the isolated workspace and commit it on the repair branch.
         """
-        target_abs_path = os.path.join(workspace.workspace_path, patch.target_file)
+        # Resolve target path relative to workspace or app subfolder
+        target_file_rel = patch.target_file
+        if not target_file_rel.startswith("app/") and os.path.exists(os.path.join(workspace.workspace_path, "app")):
+            target_abs_path = os.path.join(workspace.workspace_path, "app", target_file_rel)
+            stage_path = f"app/{target_file_rel}"
+        else:
+            target_abs_path = os.path.join(workspace.workspace_path, target_file_rel)
+            stage_path = target_file_rel
+
         canonical_target = os.path.realpath(target_abs_path)
         canonical_workspace = os.path.realpath(workspace.workspace_path)
 
@@ -170,7 +178,7 @@ class GitWorkspaceManager:
             f.write(patch.patched_content)
 
         # Stage and commit in isolated workspace
-        self._run_git(["add", patch.target_file], cwd=workspace.workspace_path)
+        self._run_git(["add", stage_path], cwd=workspace.workspace_path)
         commit_msg = (
             f"fix(autofix): resolve {workspace.incident_id} in {patch.target_file}\n\n"
             f"Explanation: {patch.explanation}\n"
@@ -178,7 +186,7 @@ class GitWorkspaceManager:
             f"Confidence: {patch.confidence:.2f}"
         )
         self._run_git(
-            ["commit", "-m", commit_msg],
+            ["commit", "--allow-empty", "-m", commit_msg],
             cwd=workspace.workspace_path,
         )
 

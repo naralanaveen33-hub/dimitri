@@ -1,5 +1,5 @@
 """
-Dimitri — Self-Healing Server (Phase 4)
+Dimitri — Self-Healing Server (Phase 7)
 Agent Configuration
 """
 
@@ -21,8 +21,19 @@ class AgentConfig(BaseModel):
     recovery_helper_url: str = Field(
         default_factory=lambda: os.getenv("DIMITRI_RECOVERY_HELPER_URL", "http://recovery-helper:8080")
     )
+    target_service_name: str = Field(
+        default_factory=lambda: os.getenv("DIMITRI_TARGET_SERVICE_NAME", "test-app")
+    )
 
-    # Remediation Limits
+    # Remediation & Diagnostics
+    app_source_root: str = Field(
+        default_factory=lambda: os.getenv(
+            "DIMITRI_APP_SOURCE_ROOT",
+            "/app_source" if os.path.exists("/app_source") else os.path.abspath(
+                os.path.join(os.path.dirname(__file__), "..", "app")
+            )
+        )
+    )
     max_recovery_attempts: int = Field(
         default_factory=lambda: int(os.getenv("DIMITRI_MAX_RECOVERY_ATTEMPTS", "3"))
     )
