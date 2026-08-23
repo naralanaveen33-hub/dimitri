@@ -1,87 +1,151 @@
 # Dimitri — Self-Healing Server
 
-> **Current Status:** Phase 6 (AI-Assisted Code Patch Generation & Validation) Completed  
-> **Target Platform:** Raspberry Pi 5 (Debian 12 Bookworm / Raspberry Pi OS 64-bit `aarch64`) & POSIX Compatible
+Dimitri is an autonomous self-healing platform designed to monitor applications, detect infrastructure and application errors, diagnose failures, generate and validate code repairs, deploy validated repairs through controlled staging and canary workflows, and automatically roll back unsafe deployments.
+
+Dimitri is designed for deployment on Raspberry Pi 5 / ARM64 Linux, while development can be performed on macOS, Linux, or other ARM64/x86_64 development systems where supported.
 
 ---
 
-## 1. What Dimitri Is
+## What Dimitri Does
 
-**Dimitri** is an automated, resilient, self-healing server infrastructure and application repair engine engineered primarily for edge and single-board computers like the **Raspberry Pi 5**. Dimitri provides operational continuity: monitoring system and containerized workload health, identifying anomalies, diagnosing root causes, formulating sandboxed AI code patches, and executing verified remediation steps with comprehensive audit trails.
+Dimitri can:
+
+- Monitor system and application health
+- Collect Prometheus metrics
+- Visualize infrastructure health with Grafana
+- Detect application failures
+- Parse Python tracebacks
+- Diagnose common Python exceptions
+- Collect bounded source-code evidence
+- Generate AI-assisted repair patches
+- Validate patches using multiple security gates
+- Run regression tests
+- Build isolated Docker sandbox images
+- Deploy validated patches to staging
+- Monitor staging
+- Automatically roll back failed staging deployments
+- Require administrator approval for sensitive operations
+- Deploy approved candidates through controlled production canary rollout
+- Monitor production after deployment
+- Automatically roll back failed production deployments
+- Maintain an incident and audit history in SQLite
+- Send sanitized administrator notifications
 
 ---
 
-## 2. Phased Roadmap Progress
+## Architecture
 
-- ✅ **Phase 1 (Foundation and Environment):** Baseline environment inspection, tooling, directory tree, status script.
-- ✅ **Phase 2 (Test Application):** FastAPI test workload, containerization, controlled failure simulation.
-- ✅ **Phase 3 (Monitoring and Observability):** Prometheus, Node Exporter, Grafana provisioning, host & app metrics.
-- ✅ **Phase 4 (Incident Detection + Safe Infrastructure Recovery):** Autonomous self-healing daemon, Policy engine, Docker privilege isolation via recovery helper, SQLite ledger, Prometheus telemetry.
-- ✅ **Phase 5 (Application Error Detection + Diagnosis):** Deterministic traceback parsing, bounded source code context extraction, exception classification, structured root-cause diagnosis, confidence scoring, repair plan generation, and Grafana code defect monitoring.
-- ✅ **Phase 6 (AI-Assisted Code Patch Generation):** AI provider abstraction (`MockAIProvider` with 8 security test modes), multi-stage patch validator (path whitelist, secret scanning, Python AST syntax, dangerous token filtering, size limits), Git ephemeral workspace manager, and isolated branch commit (`fix/incident-INC-YYYY-NNNNNN`).
-
----
-
-## 3. Core Architecture
-
+```text
+                         ┌──────────────────────┐
+                         │       Grafana        │
+                         │   Visualization      │
+                         └──────────┬───────────┘
+                                    │
+                         ┌──────────▼───────────┐
+                         │     Prometheus       │
+                         │ Metrics + Monitoring  │
+                         └──────────┬───────────┘
+                                    │
+                                    ▼
+                         ┌──────────────────────┐
+                         │       DIMITRI        │
+                         │  Detection + Agent   │
+                         └──────────┬───────────┘
+                                    │
+                    ┌───────────────┼────────────────┐
+                    │               │                │
+                    ▼               ▼                ▼
+              Infrastructure    Application       Notifications
+                 Failure           Error
+                    │               │
+                    ▼               ▼
+              Safe Recovery      Diagnosis
+                                    │
+                                    ▼
+                               AI Patch
+                                    │
+                                    ▼
+                               Validation
+                                    │
+                                    ▼
+                                Sandbox
+                                    │
+                                    ▼
+                                Staging
+                                    │
+                                    ▼
+                                Canary
+                                    │
+                                    ▼
+                               Production
+                                    │
+                              ┌─────┴─────┐
+                              ▼           ▼
+                           Healthy     Failure
+                              │           │
+                              ▼           ▼
+                           Success     Rollback
 ```
-Raspberry Pi 5 / Host Runtime
-       │
-       ├── Node Exporter (:9100) ──────┐
-       │   (CPU, RAM, Disk, Net)       │
-       │                               ▼
-       ├── Dimitri Test App (:8000) ───► Prometheus (:9090) ──► Grafana (:3000)
-       │   (/metrics, /test/error)     ▲                       ("Dimitri — System Health")
-       │                               │
-       ├── Dimitri Agent (:8001) ──────┘
-       │   ├── Health Monitor & Anomaly Detector
-       │   ├── Diagnostics Subsystem (Traceback, Source, Classifier, Planner)
-       │   ├── Patching Subsystem (AI Provider, Multi-Stage Validator, Git Workspaces)
-       │   ├── Policy Gatekeeper (Strict Whitelist)
-       │   └── Remediation Client (Recovery Helper Caller)
-       │
-       └── Recovery Helper (:8080) ──► Docker Daemon (Restarts Test App)
-```
 
 ---
 
-## 4. Phase 6 AI Patch Generation Capabilities
+## Phased Roadmap (Phases 1–12 Completed)
 
-### A. AI Provider Abstraction
-- `AIProviderProtocol` and deterministic `MockAIProvider` with 8 security test scenarios (`valid_patch`, `malformed_response`, `forbidden_file`, `path_traversal`, `secret_injection`, `oversized_patch`, `malicious_command_output`, `low_confidence_response`).
-
-### B. Multi-Stage Patch Validator
-- **Path Whitelist & Traversal Guard**: Permits only `app/` files; blocks `.env`, `docker-compose.yml`, `agent/`, `.git/`, and `../`.
-- **Secret Scanning**: Rejects AWS keys, private keys, authorization tokens, passwords.
-- **Python AST Check**: Verifies syntax using `ast.parse()`.
-- **Security Token Filter**: Prohibits `eval`, `exec`, `os.system`, `subprocess`, `shutil.rmtree`, shell commands.
-- **Scope & Size Limits**: Max 300 modified lines, max 100 KB.
-- **Confidence Assessment**: Requires $\ge 0.70$ confidence score.
-
-### C. Git Ephemeral Workspace Manager
-- Commits proposed patches strictly on isolated branches (`fix/incident-INC-YYYY-NNNNNN`) in sandboxed worktrees.
-- Base `main` branch and live production source files remain **completely untouched**.
-
----
-
-## 5. Security Guardrails
-
-- ❌ **No modification of production source files.**
-- ❌ **No checkout or modification of `main` branch.**
-- ❌ **No automated merging or remote pushes.**
-- ❌ **No live AI / LLM API calls.**
-- ❌ **No production deployments or container restarts for code patches.**
-- ❌ **No Docker socket mounted into Dimitri agent.**
-- ❌ **No privileged agent user (runs as UID 10001).**
-- ❌ **Zero public internet port exposure (all 127.0.0.1 loopback only).**
+| Phase | Milestone | Status | Key Deliverables |
+|---|---|---|---|
+| **Phase 1** | Foundation and Environment | ✅ **Approved** | Target environment specification, directory layout, automated status script. |
+| **Phase 2** | Test Application | ✅ **Approved** | FastAPI application with telemetry and controlled error injection endpoints. |
+| **Phase 3** | Monitoring and Observability | ✅ **Approved** | Prometheus, Node Exporter, and Grafana dashboard provisioning on port 3000. |
+| **Phase 4** | Infrastructure Recovery | ✅ **Approved** | Autonomous self-healing daemon, recovery helper, and SQLite incident ledger. |
+| **Phase 5** | Application Error Diagnosis | ✅ **Approved** | Traceback parser, bounded AST context reader, error classifier, confidence score. |
+| **Phase 6** | AI Code Patch Generation | ✅ **Approved** | AI provider abstraction, multi-stage patch validator, isolated Git workspaces. |
+| **Phase 7** | Sandbox Validation | ✅ **Approved** | Static analysis, defect reproducer tests, integration test suite, sandbox runner. |
+| **Phase 8** | Staging & Automatic Rollback | ✅ **Approved** | Immutable Docker versioning, staging deployment on port 8100, automatic rollback. |
+| **Phase 9** | Autonomy Policy & Notifications | ✅ **Approved** | 5-tier autonomy hierarchy, HMAC-SHA256 approvals, sanitized notifications. |
+| **Phase 10** | Production Deployment & Canary | ✅ **Approved** | 5-gate production engine, port 8101 canary, snapshot & automatic rollback. |
+| **Phase 11** | Raspberry Pi 5 & Systemd | ✅ **Approved** | Native ARM64 verification, `dimitri.service` boot recovery, health scripts. |
+| **Phase 12** | Operational Readiness & Soak | ✅ **Approved** | Secret scan, resource profiling, regression suite (131/131 passing). |
 
 ---
 
-## 6. Running the Test Suite
+## Quick Start
 
+### 1. Requirements
+- Docker & Docker Compose (Native `linux/arm64` on Raspberry Pi 5 or Apple Silicon; `linux/amd64` on x86_64).
+- Python 3.12+ (Python 3.14 compatible).
+
+### 2. Launch Stack
 ```bash
-# Run all automated tests (48 unit & integration tests)
-.venv/bin/python3 -m unittest discover -s tests -p "test_*.py" -v
-.venv/bin/python3 -m unittest discover -s app/tests -p "test_*.py" -v
+# Build and start all 6 core services in the background
+docker compose up -d --build
+
+# Verify container health
+docker compose ps
+```
+
+### 3. Services & Port Map
+| Service | Internal Port | Host Port | Function |
+|---|---|---|---|
+| `dimitri-test-app` | `8000` | `127.0.0.1:8000` | Target Monitored FastAPI Application |
+| `dimitri-agent` | `8001` | `127.0.0.1:8001` | Dimitri Self-Healing Agent & Metrics |
+| `dimitri-recovery-helper` | `8080` | `127.0.0.1:8080` | Isolated Docker Restart Helper |
+| `dimitri-prometheus` | `9090` | `127.0.0.1:9090` | Prometheus Time-Series Telemetry |
+| `dimitri-grafana` | `3000` | `127.0.0.1:3000` | Real-time Observability Dashboard |
+| `dimitri-node-exporter` | `9100` | `127.0.0.1:9100` | Hardware & System Metrics Exporter |
+
+### 4. Run Test Suite
+```bash
+.venv/bin/python3 -m unittest discover -s tests -p "test_*.py" -v && \
+.venv/bin/python3 -m unittest discover -s app/tests -p "test_*.py" -v && \
 .venv/bin/python3 -m unittest discover -s agent/tests -p "test_*.py" -v
 ```
+
+### 5. Automated Health Check
+```bash
+./scripts/rpi_health_check.sh
+```
+
+---
+
+## License & Security
+All host port mappings are strictly bound to `127.0.0.1`. Containers execute under unprivileged user accounts (`appuser`, UID `10001:10001`). Docker socket access is restricted exclusively to the minimal `recovery-helper` container.
