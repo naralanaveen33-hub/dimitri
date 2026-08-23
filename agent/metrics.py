@@ -252,6 +252,71 @@ AUTONOMY_LEVEL_GAUGE = Gauge(
     registry=AGENT_REGISTRY,
 )
 
+# Phase 10 Controlled Production Deployment & Canary Rollout Metrics
+PRODUCTION_DEPLOYMENTS_TOTAL = Counter(
+    "dimitri_production_deployments_total",
+    "Total count of production deployments attempted",
+    ["service", "verdict"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_DEPLOYMENTS_SUCCESSFUL_TOTAL = Counter(
+    "dimitri_production_deployments_successful_total",
+    "Total count of successful production rollouts validated",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_DEPLOYMENTS_FAILED_TOTAL = Counter(
+    "dimitri_production_deployments_failed_total",
+    "Total count of failed production deployments",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_CANARY_TOTAL = Counter(
+    "dimitri_production_canary_total",
+    "Total production canary evaluations launched",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_CANARY_FAILURES_TOTAL = Counter(
+    "dimitri_production_canary_failures_total",
+    "Total production canary evaluations failed",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_ROLLBACKS_TOTAL = Counter(
+    "dimitri_production_rollbacks_total",
+    "Total production rollback operations initiated",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_ROLLBACKS_SUCCESSFUL_TOTAL = Counter(
+    "dimitri_production_rollbacks_successful_total",
+    "Total production rollbacks completed successfully",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_ROLLBACKS_FAILED_TOTAL = Counter(
+    "dimitri_production_rollbacks_failed_total",
+    "Total production rollbacks that failed (critical escalation)",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+PRODUCTION_DEPLOYMENT_DURATION_SECONDS = Histogram(
+    "dimitri_production_deployment_duration_seconds",
+    "Duration of production deployments from start to validation/rollback in seconds",
+    ["service"],
+    registry=AGENT_REGISTRY,
+    buckets=(5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0),
+)
+
 
 def get_agent_metrics_exposition() -> bytes:
     """Generate Prometheus exposition format text."""

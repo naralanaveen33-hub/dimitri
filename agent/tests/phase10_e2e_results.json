@@ -1,0 +1,31 @@
+{
+  "TEST_1_POSITIVE_PRODUCTION_DEPLOYMENT": {
+    "deployment_id": "PROD-DEP-1787503764-480C90",
+    "incident_id": "INC-P10-POS-001",
+    "image_digest": "dimitri-app:repair-inc-p10-pos-001-4f8cde93",
+    "canary_verdict": "CANARY_VALIDATED",
+    "production_verdict": "PRODUCTION_VALIDATED",
+    "post_monitoring_status": "PASS",
+    "duration_seconds": 6.91094183921814
+  },
+  "TEST_2_NEGATIVE_AUTOMATIC_ROLLBACK": {
+    "deployment_id": "PROD-DEP-1787503772-9DA329",
+    "incident_id": "INC-P10-NEG-002",
+    "failed_image_digest": "dimitri-app:repair-inc-p10-neg-002-2cdbffdf",
+    "rollback_status": "ROLLBACK_SUCCESS",
+    "restored_image_digest": "dimitri-app:repair-inc-p10-pos-001-4f8cde93",
+    "health_verified": true
+  },
+  "TEST_3_SAFETY_REJECTIONS": {
+    "level_below_5_rejected": true,
+    "feature_flag_disabled_rejected": true,
+    "staging_not_validated_rejected": true,
+    "digest_mismatch_rejected": true,
+    "database_change_rejected": true
+  },
+  "PRODUCTION_INTEGRITY": {
+    "production_source_status": "CLEAN",
+    "production_container_status": "HEALTHY",
+    "git_branch": "main"
+  }
+}

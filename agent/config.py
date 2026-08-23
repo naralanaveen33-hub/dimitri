@@ -80,6 +80,22 @@ class AgentConfig(BaseModel):
     approval_secret_key: str = Field(
         default_factory=lambda: os.getenv("DIMITRI_APPROVAL_SECRET_KEY", "dimitri-secret-approval-key")
     )
+    # Phase 10: Controlled Production Deployment, Canary & Rollback
+    production_deployment_enabled: bool = Field(
+        default_factory=lambda: os.getenv("DIMITRI_PRODUCTION_DEPLOYMENT_ENABLED", "false").lower() in ("true", "1", "yes")
+    )
+    production_requires_approval: bool = Field(
+        default_factory=lambda: os.getenv("PRODUCTION_DEPLOYMENT_REQUIRES_APPROVAL", "true").lower() in ("true", "1", "yes")
+    )
+    canary_monitoring_period_seconds: float = Field(
+        default_factory=lambda: float(os.getenv("DIMITRI_CANARY_MONITORING_PERIOD_SECONDS", "60.0"))
+    )
+    production_monitoring_period_seconds: float = Field(
+        default_factory=lambda: float(os.getenv("DIMITRI_PRODUCTION_MONITORING_PERIOD_SECONDS", "300.0"))
+    )
+    production_canary_port: int = Field(
+        default_factory=lambda: int(os.getenv("DIMITRI_CANARY_PORT", "8101"))
+    )
 
     # Telemetry
     metrics_port: int = Field(

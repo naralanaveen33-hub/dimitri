@@ -72,8 +72,9 @@ ACTION_REQUIRED_LEVELS: Dict[AutonomyAction, AutonomyLevel] = {
 class AutonomyPolicyEngine:
     """Evaluates requested operational actions against the configured Dimitri autonomy level."""
 
-    def __init__(self, current_level: int = 2) -> None:
+    def __init__(self, current_level: int = 2, production_deployment_enabled: bool = False) -> None:
         self.current_level = self._validate_level(current_level)
+        self.production_deployment_enabled = production_deployment_enabled
 
     def _validate_level(self, level: int) -> AutonomyLevel:
         try:
@@ -92,24 +93,25 @@ class AutonomyPolicyEngine:
     def evaluate_action(self, action: AutonomyAction) -> PolicyDecision:
         """
         Evaluate if action is permitted at current autonomy level:
-        - Level 5 actions are always FORBIDDEN in Phase 9.
+        - Production deployment requires Level 5 AND production_deployment_enabled=True.
+        - If production_deployment_enabled=False -> FORBIDDEN.
         - If action required level <= current level -> ALLOWED.
         - If action required level > current level -> APPROVAL_REQUIRED.
         """
         required = ACTION_REQUIRED_LEVELS.get(action, AutonomyLevel.PRODUCTION_AUTONOMY)
 
-        # STRICT PHASE 9 BOUNDARY: Production deployment is not available in Phase 9
         if action in (AutonomyAction.DEPLOY_PRODUCTION, AutonomyAction.ROLLBACK_PRODUCTION):
-            msg = "Production deployment is NOT implemented or permitted in Phase 9."
-            logger.warning("Action %s is FORBIDDEN: %s", action.value, msg)
-            return PolicyDecision(
-                action=action,
-                decision=PolicyDecisionStatus.FORBIDDEN,
-                required_level=required,
-                current_level=self.current_level,
-                reason="PRODUCTION_DEPLOYMENT_NOT_AVAILABLE",
-                message=msg,
-            )
+            if not self.production_deployment_enabled:
+                msg = "Production deployment is disabled via feature flag (DIMITRI_PRODUCTION_DEPLOYMENT_ENABLED=false)."
+                logger.warning("Action %s is FORBIDDEN: %s", action.value, msg)
+                return PolicyDecision(
+                    action=action,
+                    decision=PolicyDecisionStatus.FORBIDDEN,
+                    required_level=required,
+                    current_level=self.current_level,
+                    reason="PRODUCTION_DEPLOYMENT_NOT_ALLOWED",
+                    message=msg,
+                )
 
         if self.current_level >= required:
             msg = f"Action {action.value} is permitted at current autonomy level {self.current_level.name} (Requires Level {required.value})."

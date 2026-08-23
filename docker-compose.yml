@@ -21,6 +21,7 @@ name: dimitri-core
 
 networks:
   dimitri-network:
+    name: dimitri-network
     driver: bridge
     internal: false
 

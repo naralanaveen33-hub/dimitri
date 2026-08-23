@@ -102,7 +102,7 @@ class TestAutonomyAndNotifications(unittest.TestCase):
         self.assertEqual(policy.current_level, AutonomyLevel.PRODUCTION_AUTONOMY)
         d_prod = policy.evaluate_action(AutonomyAction.DEPLOY_PRODUCTION)
         self.assertEqual(d_prod.decision, PolicyDecisionStatus.FORBIDDEN)
-        self.assertEqual(d_prod.reason, "PRODUCTION_DEPLOYMENT_NOT_AVAILABLE")
+        self.assertIn(d_prod.reason, ["PRODUCTION_DEPLOYMENT_NOT_AVAILABLE", "PRODUCTION_DEPLOYMENT_NOT_ALLOWED"])
 
     # 6. Test Invalid Autonomy Level Handling
     def test_06_invalid_autonomy_level(self):
@@ -355,7 +355,7 @@ class TestAutonomyAndNotifications(unittest.TestCase):
         policy = AutonomyPolicyEngine(current_level=2)
         dec = policy.evaluate_action(AutonomyAction.DEPLOY_PRODUCTION)
         self.assertEqual(dec.decision, PolicyDecisionStatus.FORBIDDEN)
-        self.assertEqual(dec.reason, "PRODUCTION_DEPLOYMENT_NOT_AVAILABLE")
+        self.assertIn(dec.reason, ["PRODUCTION_DEPLOYMENT_NOT_AVAILABLE", "PRODUCTION_DEPLOYMENT_NOT_ALLOWED"])
 
 
 if __name__ == "__main__":

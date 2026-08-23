@@ -30,6 +30,7 @@ COPY staging/ ./staging/
 COPY policy/ ./policy/
 COPY approvals/ ./approvals/
 COPY notifications/ ./notifications/
+COPY production/ ./production/
 COPY *.py .
 
 USER 10001:10001

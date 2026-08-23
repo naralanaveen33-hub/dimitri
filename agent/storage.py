@@ -140,6 +140,29 @@ class SQLiteIncidentStorage(IncidentStorage):
                 """
             )
 
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS production_deployments (
+                    deployment_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    approval_id TEXT NOT NULL,
+                    repair_commit TEXT NOT NULL,
+                    candidate_image_digest TEXT NOT NULL,
+                    current_stage TEXT NOT NULL,
+                    verdict TEXT NOT NULL,
+                    pre_snapshot TEXT,
+                    canary_report TEXT,
+                    rollback_report TEXT,
+                    post_monitoring_status TEXT,
+                    failure_reasons TEXT,
+                    started_at REAL NOT NULL,
+                    completed_at REAL,
+                    duration_seconds REAL DEFAULT 0.0,
+                    metadata TEXT
+                )
+                """
+            )
+
             # Auto-migration: Check for missing columns and alter table if needed
             cursor.execute("PRAGMA table_info(incidents)")
             existing_columns = {row["name"] for row in cursor.fetchall()}
@@ -164,6 +187,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                 ("rollback_report", "TEXT"),
                 ("approval_id", "TEXT"),
                 ("notifications_sent", "TEXT"),
+                ("production_deployment_report", "TEXT"),
+                ("production_rollback_report", "TEXT"),
             ]
 
             for col_name, col_type in new_columns:
@@ -182,6 +207,9 @@ class SQLiteIncidentStorage(IncidentStorage):
             )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_approvals_incident ON approvals (incident_id)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_prod_deployments_incident ON production_deployments (incident_id)"
             )
             conn.commit()
 
@@ -213,9 +241,9 @@ class SQLiteIncidentStorage(IncidentStorage):
                     confidence_category, risk_level, proposed_repair, evidence_data,
                     patch_id, patch_branch, patch_diff, patch_validation_report,
                     sandbox_validation_report, staging_deployment_report, rollback_report,
-                    approval_id, notifications_sent,
+                    approval_id, notifications_sent, production_deployment_report, production_rollback_report,
                     created_at, updated_at, resolved_at, audit_trail
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     incident.incident_id,
@@ -248,6 +276,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                     json.dumps(incident.rollback_report) if incident.rollback_report else None,
                     incident.approval_id,
                     json.dumps(incident.notifications_sent),
+                    json.dumps(incident.production_deployment_report) if incident.production_deployment_report else None,
+                    json.dumps(incident.production_rollback_report) if incident.production_rollback_report else None,
                     incident.created_at.isoformat(),
                     incident.updated_at.isoformat(),
                     incident.resolved_at.isoformat() if incident.resolved_at else None,
@@ -292,6 +322,8 @@ class SQLiteIncidentStorage(IncidentStorage):
             rollback_report=json.loads(row["rollback_report"]) if ("rollback_report" in keys and row["rollback_report"]) else None,
             approval_id=row["approval_id"] if "approval_id" in keys else None,
             notifications_sent=json.loads(row["notifications_sent"]) if ("notifications_sent" in keys and row["notifications_sent"]) else [],
+            production_deployment_report=json.loads(row["production_deployment_report"]) if ("production_deployment_report" in keys and row["production_deployment_report"]) else None,
+            production_rollback_report=json.loads(row["production_rollback_report"]) if ("production_rollback_report" in keys and row["production_rollback_report"]) else None,
             created_at=datetime.datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.datetime.fromisoformat(row["updated_at"]),
             resolved_at=datetime.datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
@@ -315,7 +347,7 @@ class SQLiteIncidentStorage(IncidentStorage):
                 """
                 SELECT * FROM incidents 
                 WHERE service = ? 
-                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR', 'PATCH_PROPOSED', 'PATCH_ACCEPTED', 'PATCH_REJECTED', 'STAGING_VALIDATED', 'ROLLED_BACK')
+                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR', 'PATCH_PROPOSED', 'PATCH_ACCEPTED', 'PATCH_REJECTED', 'STAGING_VALIDATED', 'ROLLED_BACK', 'CANARY_VALIDATED', 'PRODUCTION_VALIDATED', 'PRODUCTION_ROLLED_BACK')
                 ORDER BY created_at DESC LIMIT 1
                 """,
                 (service,),
@@ -468,3 +500,61 @@ class SQLiteIncidentStorage(IncidentStorage):
                 )
                 for r in rows
             ]
+
+    # =========================================================================
+    # Phase 10 Production Deployment CRUD
+    # =========================================================================
+    def save_production_deployment(self, report: Any) -> None:
+        """Atomically persist or update a production deployment report."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO production_deployments (
+                    deployment_id, incident_id, approval_id, repair_commit,
+                    candidate_image_digest, current_stage, verdict, pre_snapshot,
+                    canary_report, rollback_report, post_monitoring_status,
+                    failure_reasons, started_at, completed_at, duration_seconds, metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report.deployment_id,
+                    report.incident_id,
+                    report.approval_id,
+                    report.repair_commit,
+                    report.candidate_image_digest,
+                    report.current_stage.value,
+                    report.verdict.value,
+                    json.dumps(report.pre_snapshot.model_dump()) if report.pre_snapshot else None,
+                    json.dumps(report.canary_report.model_dump()) if report.canary_report else None,
+                    json.dumps(report.rollback_report.model_dump()) if report.rollback_report else None,
+                    report.post_monitoring_status,
+                    json.dumps(report.failure_reasons),
+                    report.started_at,
+                    report.completed_at,
+                    report.duration_seconds,
+                    json.dumps(report.metadata),
+                ),
+            )
+            conn.commit()
+
+    def get_production_deployment(self, deployment_id: str) -> Optional[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM production_deployments WHERE deployment_id = ?", (deployment_id,))
+            r = cursor.fetchone()
+            if not r:
+                return None
+            return dict(r)
+
+    def list_production_deployments(self, incident_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if incident_id:
+                cursor.execute(
+                    "SELECT * FROM production_deployments WHERE incident_id = ? ORDER BY started_at DESC",
+                    (incident_id,),
+                )
+            else:
+                cursor.execute("SELECT * FROM production_deployments ORDER BY started_at DESC")
+            return [dict(r) for r in cursor.fetchall()]
