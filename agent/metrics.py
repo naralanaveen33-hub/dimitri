@@ -153,6 +153,57 @@ PATCH_REGRESSION_FAILURES_TOTAL = Counter(
     registry=AGENT_REGISTRY,
 )
 
+# Phase 8 Staging Deployment & Automatic Rollback Metrics
+STAGING_DEPLOYMENTS_TOTAL = Counter(
+    "dimitri_staging_deployments_total",
+    "Total count of candidate staging deployments initiated",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+STAGING_DEPLOYMENTS_SUCCESSFUL_TOTAL = Counter(
+    "dimitri_staging_deployments_successful_total",
+    "Total count of staging deployments successfully validated",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+STAGING_DEPLOYMENTS_FAILED_TOTAL = Counter(
+    "dimitri_staging_deployments_failed_total",
+    "Total count of staging deployments that failed validation",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+STAGING_ROLLBACKS_TOTAL = Counter(
+    "dimitri_staging_rollbacks_total",
+    "Total count of automatic rollbacks triggered in staging",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+STAGING_ROLLBACKS_SUCCESSFUL_TOTAL = Counter(
+    "dimitri_staging_rollbacks_successful_total",
+    "Total count of automatic rollbacks successfully verified in staging",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+STAGING_ROLLBACKS_FAILED_TOTAL = Counter(
+    "dimitri_staging_rollbacks_failed_total",
+    "Total count of automatic rollbacks that failed restoration",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+STAGING_DEPLOYMENT_DURATION_SECONDS = Histogram(
+    "dimitri_staging_deployment_duration_seconds",
+    "Time taken in seconds to execute staging deployment, tests, and monitoring",
+    ["service"],
+    registry=AGENT_REGISTRY,
+    buckets=(1.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0),
+)
+
 
 def get_agent_metrics_exposition() -> bytes:
     """Generate Prometheus exposition format text."""

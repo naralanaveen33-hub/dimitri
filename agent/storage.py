@@ -86,6 +86,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                     patch_diff TEXT,
                     patch_validation_report TEXT,
                     sandbox_validation_report TEXT,
+                    staging_deployment_report TEXT,
+                    rollback_report TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     resolved_at TEXT,
@@ -114,6 +116,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                 ("patch_diff", "TEXT"),
                 ("patch_validation_report", "TEXT"),
                 ("sandbox_validation_report", "TEXT"),
+                ("staging_deployment_report", "TEXT"),
+                ("rollback_report", "TEXT"),
             ]
 
             for col_name, col_type in new_columns:
@@ -156,9 +160,9 @@ class SQLiteIncidentStorage(IncidentStorage):
                     source_file, source_line, source_function, confidence,
                     confidence_category, risk_level, proposed_repair, evidence_data,
                     patch_id, patch_branch, patch_diff, patch_validation_report,
-                    sandbox_validation_report,
+                    sandbox_validation_report, staging_deployment_report, rollback_report,
                     created_at, updated_at, resolved_at, audit_trail
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     incident.incident_id,
@@ -187,6 +191,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                     incident.patch_diff,
                     json.dumps(incident.patch_validation_report) if incident.patch_validation_report else None,
                     json.dumps(incident.sandbox_validation_report) if incident.sandbox_validation_report else None,
+                    json.dumps(incident.staging_deployment_report) if incident.staging_deployment_report else None,
+                    json.dumps(incident.rollback_report) if incident.rollback_report else None,
                     incident.created_at.isoformat(),
                     incident.updated_at.isoformat(),
                     incident.resolved_at.isoformat() if incident.resolved_at else None,
@@ -227,6 +233,8 @@ class SQLiteIncidentStorage(IncidentStorage):
             patch_diff=row["patch_diff"] if "patch_diff" in keys else None,
             patch_validation_report=json.loads(row["patch_validation_report"]) if ("patch_validation_report" in keys and row["patch_validation_report"]) else None,
             sandbox_validation_report=json.loads(row["sandbox_validation_report"]) if ("sandbox_validation_report" in keys and row["sandbox_validation_report"]) else None,
+            staging_deployment_report=json.loads(row["staging_deployment_report"]) if ("staging_deployment_report" in keys and row["staging_deployment_report"]) else None,
+            rollback_report=json.loads(row["rollback_report"]) if ("rollback_report" in keys and row["rollback_report"]) else None,
             created_at=datetime.datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.datetime.fromisoformat(row["updated_at"]),
             resolved_at=datetime.datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,

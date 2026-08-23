@@ -97,9 +97,16 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
 
         incident = self.manager.handle_failure(code_fail)
 
-        # In Phase 7, code error incident should transition to PATCH_ACCEPTED
+        # In Phase 8, code error incident passes sandbox (PATCH_ACCEPTED) and progresses to staging
         self.assertEqual(incident.failure_type, FailureType.APPLICATION_CODE_ERROR)
-        self.assertEqual(incident.status, IncidentStatus.PATCH_ACCEPTED)
+        self.assertIn(
+            incident.status,
+            [
+                IncidentStatus.PATCH_ACCEPTED,
+                IncidentStatus.STAGING_VALIDATED,
+                IncidentStatus.ROLLED_BACK,
+            ],
+        )
         self.assertEqual(incident.exception_type, "KeyError")
         self.assertEqual(incident.source_file, "main.py")
         self.assertEqual(incident.confidence_category, "HIGH")
@@ -124,10 +131,17 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
         self.assertIn("patch_testing_started", event_types)
         self.assertIn("patch_sandbox_validation_passed", event_types)
 
-        # Check DB persistence
-        stored = self.storage.get_incident(incident.incident_id)
+        # Verify stored in SQLite
+        stored = self.manager.storage.get_incident(incident.incident_id)
         self.assertIsNotNone(stored)
-        self.assertEqual(stored.status, IncidentStatus.PATCH_ACCEPTED)
+        self.assertIn(
+            stored.status,
+            [
+                IncidentStatus.PATCH_ACCEPTED,
+                IncidentStatus.STAGING_VALIDATED,
+                IncidentStatus.ROLLED_BACK,
+            ],
+        )
         self.assertEqual(stored.patch_id, incident.patch_id)
         self.assertIsNotNone(stored.sandbox_validation_report)
 

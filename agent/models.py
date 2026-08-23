@@ -30,6 +30,13 @@ class IncidentStatus(str, Enum):
     PATCH_SANDBOX = "PATCH_SANDBOX"
     PATCH_ACCEPTED = "PATCH_ACCEPTED"
     PATCH_REJECTED = "PATCH_REJECTED"
+    STAGING_DEPLOYMENT = "STAGING_DEPLOYMENT"
+    STAGING_VALIDATING = "STAGING_VALIDATING"
+    STAGING_VALIDATED = "STAGING_VALIDATED"
+    STAGING_FAILED = "STAGING_FAILED"
+    ROLLING_BACK = "ROLLING_BACK"
+    ROLLED_BACK = "ROLLED_BACK"
+    CRITICAL_ESCALATION = "CRITICAL_ESCALATION"
     RECOVERING = "RECOVERING"
     VERIFYING = "VERIFYING"
     RESOLVED = "RESOLVED"
@@ -52,6 +59,8 @@ class RecoveryAction(str, Enum):
     PROPOSE_CODE_REPAIR = "propose_code_repair"
     GENERATE_AI_PATCH = "generate_ai_patch"
     VALIDATE_PATCH_IN_SANDBOX = "validate_patch_in_sandbox"
+    DEPLOY_TO_STAGING = "deploy_to_staging"
+    ROLLBACK_STAGING = "rollback_staging"
     NOOP = "noop"
 
 
@@ -61,11 +70,34 @@ class AuditEvent(BaseModel):
         default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
     )
     from_status: Optional[IncidentStatus] = None
-    to_status: IncidentStatus
-    event_type: str
+    to_status: Optional[IncidentStatus] = None
+    event_type: str = "status_transition"
     action_taken: Optional[str] = None
     result: Optional[str] = None
     details: Dict[str, Any] = Field(default_factory=dict)
+
+
+class HealthCheckSnapshot(BaseModel):
+    """Snapshot of health state at a given timestamp."""
+    timestamp: datetime.datetime = Field(
+        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
+    )
+    is_healthy: bool
+    status_code: Optional[int] = None
+    response_time_ms: float = 0.0
+    error_message: Optional[str] = None
+
+
+class VerificationResult(BaseModel):
+    """Verification outcome produced by RecoveryVerifier."""
+    timestamp: datetime.datetime = Field(
+        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
+    )
+    is_recovered: bool
+    status_code: Optional[int] = None
+    prometheus_metric_val: Optional[float] = None
+    consecutive_successes: int = 0
+    message: str = ""
 
 
 class DiagnosisResult(BaseModel):
@@ -74,14 +106,6 @@ class DiagnosisResult(BaseModel):
     confidence: float
     recommended_action: RecoveryAction
     details: Dict[str, Any] = Field(default_factory=dict)
-
-
-class VerificationResult(BaseModel):
-    is_recovered: bool
-    status_code: Optional[int] = None
-    prometheus_metric_val: Optional[float] = None
-    consecutive_successes: int = 0
-    message: str = ""
 
 
 class Incident(BaseModel):
@@ -120,6 +144,10 @@ class Incident(BaseModel):
 
     # Phase 7 Sandbox & Testing Validation fields
     sandbox_validation_report: Optional[Dict[str, Any]] = None
+
+    # Phase 8 Staging & Rollback fields
+    staging_deployment_report: Optional[Dict[str, Any]] = None
+    rollback_report: Optional[Dict[str, Any]] = None
 
     # Lifecycle Timestamps
     created_at: datetime.datetime = Field(

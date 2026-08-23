@@ -26,6 +26,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY diagnostics/ ./diagnostics/
 COPY patching/ ./patching/
 COPY validation/ ./validation/
+COPY staging/ ./staging/
 COPY *.py .
 
 USER 10001:10001

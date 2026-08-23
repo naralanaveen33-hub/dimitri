@@ -1,0 +1,38 @@
+{
+  "TEST_1_POSITIVE_STAGING_DEPLOYMENT": {
+    "incident_id": "INC-P8-POS-001",
+    "baseline_git_sha": "b214ea5f15491749c9ce940fb67b196c5883a789",
+    "repair_git_sha": "b738f3257f4edae5fe418c538e332d5d76002ba5",
+    "candidate_image_tag": "dimitri-app:repair-inc-p8-pos-001-b738f325",
+    "candidate_image_id": "sha256:0dee5e5e4da13600ff909c5525a0548c96a9b34809139dc60a27cb0d0cf8dbbd",
+    "staging_container_name": "dimitri-staging-app",
+    "staging_container_id": "4d2dabd2ff071ab43fb466274cf24afbb3caa83c097583a4db2bc26e8910daee",
+    "staging_port": 8100,
+    "staging_health": "PASS",
+    "regression_results": "VERIFIED (PASS)",
+    "monitoring_results": "STABLE (PASS)",
+    "final_verdict": "STAGING_VALIDATED",
+    "cleanup_status": "CLEANUP_SUCCESS (Staging container stopped, workspace purged, branch preserved)",
+    "production_container_id": "1aad8c8b1965",
+    "production_source_status": "UNCHANGED",
+    "main_branch_status": "UNCHANGED (main)",
+    "deployment_status": "NO_PRODUCTION_DEPLOYMENT"
+  },
+  "TEST_2_NEGATIVE_AUTOMATIC_ROLLBACK": {
+    "incident_id": "INC-P8-NEG-002",
+    "baseline_git_sha": "b214ea5f15491749c9ce940fb67b196c5883a789",
+    "broken_candidate_sha": "13fd34b0a244c506a99def68af8e22d55ae2c2d3",
+    "candidate_image_tag": "dimitri-app:repair-inc-p8-neg-002-13fd34b0",
+    "staging_container_name": "dimitri-staging-app",
+    "failure_trigger_reason": "Staging /health returned HTTP 500 at probe 1/3.",
+    "restored_known_good_image": "dimitri-app:repair-inc-p8-pos-001-b738f325",
+    "rollback_verdict": "ROLLBACK_SUCCESS",
+    "restored_health_verified": true,
+    "final_stage": "ROLLBACK_SUCCESS",
+    "cleanup_status": "CLEANUP_SUCCESS (Staging container stopped, workspace purged, branch fix/incident-INC-P8-NEG-002-d7c185 preserved)",
+    "production_container_id": "1aad8c8b1965",
+    "production_source_status": "UNCHANGED",
+    "main_branch_status": "UNCHANGED (main)",
+    "deployment_status": "NO_PRODUCTION_DEPLOYMENT"
+  }
+}

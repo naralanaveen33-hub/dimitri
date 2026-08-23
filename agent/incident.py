@@ -37,8 +37,8 @@ from models import (
 from monitor import HealthCheckResult
 from patching.patch_engine import PatchEngine
 from policy import PolicyEngine
-from remediation import RemediationEngine
-from storage import IncidentStorage, SQLiteIncidentStorage
+from staging.models import DeploymentVerdict
+from staging.pipeline import StagingDeploymentPipeline
 from validation.models import ValidationVerdict
 from validation.pipeline import PatchValidationPipeline
 from verifier import RecoveryVerifier
@@ -59,6 +59,7 @@ class IncidentManager:
         diagnosis_engine: Optional[CodeDiagnosisEngine] = None,
         patch_engine: Optional[PatchEngine] = None,
         validation_pipeline: Optional[PatchValidationPipeline] = None,
+        staging_pipeline: Optional[StagingDeploymentPipeline] = None,
     ) -> None:
         self.config = agent_config or default_config
         self.storage = storage or SQLiteIncidentStorage(self.config.sqlite_db_path)
@@ -72,6 +73,7 @@ class IncidentManager:
             app_source_root=self.config.app_source_root
         )
         self.validation_pipeline = validation_pipeline or PatchValidationPipeline()
+        self.staging_pipeline = staging_pipeline or StagingDeploymentPipeline()
 
     def handle_failure(self, health_result: HealthCheckResult) -> Incident:
         """Route failure to either Code Diagnostics or Infrastructure Recovery."""
@@ -286,6 +288,63 @@ class IncidentManager:
                     incident.incident_id,
                     patch_result.patch.patch_id,
                 )
+                self.storage.save_incident(incident)
+
+                # Phase 8: Controlled Staging Deployment & Automatic Rollback
+                incident.transition_to(
+                    new_status=IncidentStatus.STAGING_DEPLOYMENT,
+                    event_type="staging_deployment_started",
+                    details={"patch_id": patch_result.patch.patch_id},
+                )
+                self.storage.save_incident(incident)
+
+                staging_report = self.staging_pipeline.run_staging_deployment(
+                    incident_id=incident.incident_id,
+                    workspace_path=self.config.app_source_root or "/app_source",
+                    git_commit=val_report.patch_commit or "HEAD",
+                    patch=patch_result.patch,
+                    exception_type=incident.exception_type or "UnknownException",
+                )
+                incident.staging_deployment_report = staging_report.model_dump()
+                if staging_report.rollback_report:
+                    incident.rollback_report = staging_report.rollback_report.model_dump()
+
+                if staging_report.verdict == DeploymentVerdict.STAGING_VALIDATED:
+                    incident.transition_to(
+                        new_status=IncidentStatus.STAGING_VALIDATED,
+                        event_type="staging_deployment_validated",
+                        result="STAGING_VALIDATED",
+                        details={"candidate_image": staging_report.candidate_image.image_tag},
+                    )
+                    logger.info(
+                        "Incident %s: Staging Deployment VALIDATED (%s)",
+                        incident.incident_id,
+                        staging_report.candidate_image.image_tag,
+                    )
+                else:
+                    if staging_report.rollback_report and staging_report.rollback_report.rollback_status == DeploymentVerdict.ROLLBACK_SUCCESS:
+                        incident.transition_to(
+                            new_status=IncidentStatus.ROLLED_BACK,
+                            event_type="staging_rollback_succeeded",
+                            result="ROLLED_BACK",
+                            details={"restored_image": staging_report.rollback_report.restored_image},
+                        )
+                        logger.warning(
+                            "Incident %s: Staging Rolled Back to %s",
+                            incident.incident_id,
+                            staging_report.rollback_report.restored_image,
+                        )
+                    else:
+                        incident.transition_to(
+                            new_status=IncidentStatus.CRITICAL_ESCALATION,
+                            event_type="staging_rollback_failed",
+                            result="CRITICAL_ESCALATION",
+                            details={"reasons": staging_report.failure_reasons},
+                        )
+                        logger.critical(
+                            "Incident %s: Critical Escalation - Staging Rollback Failed",
+                            incident.incident_id,
+                        )
             else:
                 incident.transition_to(
                     new_status=IncidentStatus.PATCH_REJECTED,
