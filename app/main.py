@@ -1,206 +1,130 @@
 """
-Dimitri — Self-Healing Server (Phase 3)
-Test Application with Prometheus Observability
-
-This application serves as a controlled, containerized workload for Dimitri's
-monitoring, failure detection, and automatic recovery systems.
+Dimitri — Self-Healing Server (Phase 5)
+Test Application with Controlled Error Simulations & Forensic Telemetry
 """
 
-import asyncio
-import logging
 import os
 import sys
 import time
-from enum import Enum
-from typing import Any, Callable, Dict, Optional
-
+import traceback
+from collections import deque
+from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
     Gauge,
-    Histogram,
     generate_latest,
 )
 
-# Application Metadata
+# Application metadata
 APP_NAME = "Dimitri Test Application"
 APP_VERSION = "0.1.0"
-START_TIME = time.time()
 
-# Setup structured logging
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+# Configuration via environment variables
+ENABLE_FAILURE_SIMULATION = (
+    os.getenv("ENABLE_FAILURE_SIMULATION", "true").lower() == "true"
 )
-logger = logging.getLogger("dimitri.app")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
-# Prometheus Metrics Registry
-METRICS_REGISTRY = CollectorRegistry()
+# Internal health state tracking
+HEALTH_STATE: Dict[str, Any] = {
+    "is_healthy": True,
+    "degraded_since": None,
+    "failure_reason": None,
+}
 
-APP_HEALTH_GAUGE = Gauge(
-    "dimitri_app_health_status",
-    "Application health status (1 = healthy, 0 = unhealthy/degraded)",
-    registry=METRICS_REGISTRY,
-)
-APP_HEALTH_GAUGE.set(1)
+# Forensic error ring-buffer (stores last 20 errors for Dimitri agent evidence collection)
+ERROR_BUFFER: deque = deque(maxlen=20)
 
-APP_UPTIME_GAUGE = Gauge(
-    "dimitri_app_uptime_seconds",
-    "Application process uptime in seconds",
-    registry=METRICS_REGISTRY,
-)
+# Prometheus Telemetry Registry
+APP_REGISTRY = CollectorRegistry()
 
-REQUEST_COUNTER = Counter(
+APP_REQUEST_COUNT = Counter(
     "dimitri_app_http_requests_total",
-    "Total count of HTTP requests handled by the test application",
-    ["method", "endpoint", "status_code"],
-    registry=METRICS_REGISTRY,
+    "Total count of HTTP requests processed by Dimitri Test Application",
+    ["endpoint", "method", "status_code"],
+    registry=APP_REGISTRY,
 )
 
-REQUEST_LATENCY = Histogram(
-    "dimitri_app_http_request_duration_seconds",
-    "HTTP request latency in seconds",
-    ["method", "endpoint"],
-    registry=METRICS_REGISTRY,
-    buckets=(0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+APP_HEALTH_STATUS = Gauge(
+    "dimitri_app_health_status",
+    "Application health status (1 = healthy/operational, 0 = degraded/unhealthy)",
+    registry=APP_REGISTRY,
 )
-
-
-# Runtime state container
-class ApplicationState:
-    def __init__(self) -> None:
-        self.is_healthy: bool = True
-        self.failure_reason: Optional[str] = None
-        self.failure_mode: Optional[str] = None
-        self.failure_triggered_at: Optional[float] = None
-        APP_HEALTH_GAUGE.set(1)
-
-    def reset_health(self) -> None:
-        self.is_healthy = True
-        self.failure_reason = None
-        self.failure_mode = None
-        self.failure_triggered_at = None
-        APP_HEALTH_GAUGE.set(1)
-
-    def trigger_unhealthy(self, reason: str = "Simulated service degradation") -> None:
-        self.is_healthy = False
-        self.failure_reason = reason
-        self.failure_mode = "unhealthy"
-        self.failure_triggered_at = time.time()
-        APP_HEALTH_GAUGE.set(0)
-
-
-app_state = ApplicationState()
+APP_HEALTH_STATUS.set(1)
 
 app = FastAPI(
     title=APP_NAME,
     version=APP_VERSION,
-    description="Minimal test workload with Prometheus metrics for Dimitri self-healing validation.",
-    docs_url="/docs",
-    redoc_url=None,
+    description="Test application workload monitored and diagnosed by Dimitri.",
 )
 
 
-@app.middleware("http")
-async def metrics_middleware(request: Request, call_next: Callable) -> Response:
-    """Track request count and latency for Prometheus metrics."""
-    endpoint = request.url.path
-    method = request.method
-    start_time = time.time()
-
-    # Process request
-    try:
-        response = await call_next(request)
-        status_code = str(response.status_code)
-    except Exception as exc:
-        status_code = "500"
-        REQUEST_COUNTER.labels(
-            method=method, endpoint=endpoint, status_code=status_code
-        ).inc()
-        duration = time.time() - start_time
-        REQUEST_LATENCY.labels(method=method, endpoint=endpoint).observe(duration)
-        raise exc
-
-    duration = time.time() - start_time
-    REQUEST_COUNTER.labels(
-        method=method, endpoint=endpoint, status_code=status_code
-    ).inc()
-    REQUEST_LATENCY.labels(method=method, endpoint=endpoint).observe(duration)
-    return response
-
-
-class FailureMode(str, Enum):
-    UNHEALTHY = "unhealthy"
-    HEALTHY = "healthy"
-    RECOVER = "recover"
-    CRASH = "crash"
+class ErrorSimulationRequest(BaseModel):
+    error_type: str
 
 
 class FailureSimulationRequest(BaseModel):
-    mode: FailureMode = Field(
-        ...,
-        description="Failure simulation action: 'unhealthy' (returns HTTP 503 on /health), 'healthy'/'recover' (restores health), or 'crash' (terminates process).",
-    )
-    reason: Optional[str] = Field(
-        default=None,
-        max_length=256,
-        description="Optional diagnostic reason explaining the simulated failure.",
-    )
+    mode: str
+    reason: Optional[str] = None
 
 
-def is_failure_simulation_enabled() -> bool:
-    """Check if the failure simulation endpoint is permitted in this environment."""
-    val = os.getenv("ENABLE_FAILURE_SIMULATION", "true").strip().lower()
-    return val in ("1", "true", "yes", "on", "enabled")
+@app.middleware("http")
+async def track_requests(request: Request, call_next):
+    endpoint = request.url.path
+    method = request.method
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        APP_REQUEST_COUNT.labels(
+            endpoint=endpoint, method=method, status_code=status_code
+        ).inc()
+        return response
+    except Exception as exc:
+        APP_REQUEST_COUNT.labels(
+            endpoint=endpoint, method=method, status_code=500
+        ).inc()
+        # Record into forensic error buffer
+        error_record = {
+            "timestamp": time.time(),
+            "exception_type": exc.__class__.__name__,
+            "message": str(exc),
+            "traceback": traceback.format_exc(),
+            "endpoint": endpoint,
+            "method": method,
+        }
+        ERROR_BUFFER.append(error_record)
+        raise exc
 
 
-@app.get(
-    "/",
-    tags=["Root"],
-    summary="Application root endpoint",
-    response_description="Application metadata and run status",
-)
-async def root() -> Dict[str, Any]:
-    """Return application identity, version, and basic running status."""
+@app.get("/", summary="Root application metadata")
+def read_root() -> Dict[str, str]:
     return {
         "application": APP_NAME,
         "version": APP_VERSION,
-        "status": "running",
-        "uptime_seconds": round(time.time() - START_TIME, 2),
+        "status": "operational" if HEALTH_STATE["is_healthy"] else "degraded",
     }
 
 
-@app.get(
-    "/health",
-    tags=["Health"],
-    summary="Health check probe endpoint",
-    responses={
-        200: {"description": "Application is healthy and functioning properly."},
-        503: {"description": "Application is in an unhealthy / degraded state."},
-    },
-)
-async def health(response: Response) -> Dict[str, Any]:
-    """
-    Health check endpoint utilized by Docker healthchecks, load balancers,
-    and the Dimitri monitoring subsystem.
-    """
-    if not app_state.is_healthy:
+@app.get("/health", summary="Health check endpoint")
+def health_check(response: Response) -> Dict[str, Any]:
+    if not HEALTH_STATE["is_healthy"]:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        logger.warning(
-            "Healthcheck probe failed: Application state is unhealthy (Reason: %s)",
-            app_state.failure_reason,
+        degraded_duration = (
+            time.time() - HEALTH_STATE["degraded_since"]
+            if HEALTH_STATE["degraded_since"]
+            else 0.0
         )
         return {
             "status": "unhealthy",
             "application": APP_NAME,
             "version": APP_VERSION,
-            "reason": app_state.failure_reason or "Service unavailable",
-            "degraded_for_seconds": (
-                round(time.time() - (app_state.failure_triggered_at or time.time()), 2)
-            ),
+            "reason": HEALTH_STATE["failure_reason"] or "Simulated internal fault",
+            "degraded_for_seconds": round(degraded_duration, 2),
         }
 
     return {
@@ -210,83 +134,150 @@ async def health(response: Response) -> Dict[str, Any]:
     }
 
 
-@app.get(
-    "/metrics",
-    tags=["Observability"],
-    summary="Prometheus exposition metrics endpoint",
-    response_description="Prometheus text formatted metrics",
-)
-async def metrics() -> Response:
-    """Expose Prometheus formatted metrics for scrapers."""
-    APP_UPTIME_GAUGE.set(time.time() - START_TIME)
-    data = generate_latest(METRICS_REGISTRY)
-    return Response(content=data, media_type=CONTENT_TYPE_LATEST)
+@app.get("/metrics", summary="Prometheus metrics scrape endpoint")
+def metrics() -> Response:
+    return Response(
+        content=generate_latest(APP_REGISTRY),
+        media_type=CONTENT_TYPE_LATEST,
+    )
 
 
-@app.post(
-    "/test/failure",
-    tags=["Testing & Diagnostics"],
-    summary="Simulate controlled application failure (Development Only)",
-    responses={
-        200: {"description": "Failure simulation mode applied successfully."},
-        403: {"description": "Failure simulation is disabled in this environment."},
-        400: {"description": "Invalid failure simulation request."},
-    },
-)
-async def simulate_failure(payload: FailureSimulationRequest) -> Dict[str, Any]:
-    """
-    Controlled development-only endpoint to simulate failure conditions.
-    
-    WARNING:
-    This endpoint is strictly for development and verification of Dimitri's
-    remediation capabilities. It MUST NOT be exposed to untrusted networks.
-    """
-    if not is_failure_simulation_enabled():
-        logger.error("Attempted to access /test/failure while simulation is disabled.")
+# ==============================================================================
+# Controlled Error & Failure Simulation (Development / Testing Only)
+# ==============================================================================
+
+def execute_simulated_key_error() -> None:
+    """Helper function triggering a realistic KeyError."""
+    user_account_balances = {"user_101": 150.0, "user_102": 320.50}
+    # Unverified key access generates KeyError
+    _ = user_account_balances["target_account_id"]
+
+
+def execute_simulated_type_error() -> None:
+    """Helper function triggering a realistic TypeError."""
+    base_price = 100
+    tax_rate = "0.05"
+    # Adding integer to string generates TypeError
+    _ = base_price + tax_rate
+
+
+def execute_simulated_value_error() -> None:
+    """Helper function triggering a realistic ValueError."""
+    raw_port_input = "port_eight_thousand"
+    _ = int(raw_port_input)
+
+
+def execute_simulated_zero_division() -> None:
+    """Helper function triggering a realistic ZeroDivisionError."""
+    total_metrics_sum = 500
+    active_worker_count = 0
+    _ = total_metrics_sum / active_worker_count
+
+
+def execute_simulated_attribute_error() -> None:
+    """Helper function triggering a realistic AttributeError."""
+    cached_session: Optional[Dict[str, Any]] = None
+    _ = cached_session.get_token()  # type: ignore
+
+
+def execute_simulated_index_error() -> None:
+    """Helper function triggering a realistic IndexError."""
+    cluster_nodes: List[str] = []
+    _ = cluster_nodes[0]
+
+
+def execute_simulated_runtime_error() -> None:
+    """Helper function triggering a realistic RuntimeError."""
+    raise RuntimeError("Critical worker thread state lock violation")
+
+
+@app.post("/test/error", summary="Simulate controlled application exceptions (Phase 5)")
+def trigger_code_error(req: ErrorSimulationRequest) -> Dict[str, Any]:
+    if not ENABLE_FAILURE_SIMULATION:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Failure simulation endpoint is disabled in this environment.",
+            detail="Failure and error simulation endpoints are disabled in this environment.",
         )
 
-    mode = payload.mode
-    reason = payload.reason or "Simulated test condition"
+    error_type = req.error_type.strip().lower()
 
-    if mode == FailureMode.UNHEALTHY:
-        app_state.trigger_unhealthy(reason=reason)
-        logger.warning("Simulated failure activated: mode=%s, reason=%s", mode.value, reason)
+    if error_type == "key_error":
+        execute_simulated_key_error()
+    elif error_type == "type_error":
+        execute_simulated_type_error()
+    elif error_type == "value_error":
+        execute_simulated_value_error()
+    elif error_type == "zero_division":
+        execute_simulated_zero_division()
+    elif error_type == "attribute_error":
+        execute_simulated_attribute_error()
+    elif error_type == "index_error":
+        execute_simulated_index_error()
+    elif error_type == "runtime_error":
+        execute_simulated_runtime_error()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported simulation error_type: '{req.error_type}'.",
+        )
+
+    return {"status": "success", "message": f"Executed {error_type}"}
+
+
+@app.get("/test/errors/last", summary="Fetch forensic application error log buffer")
+def get_last_error() -> Dict[str, Any]:
+    if not ENABLE_FAILURE_SIMULATION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Error buffer inspection is disabled in this environment.",
+        )
+
+    if not ERROR_BUFFER:
+        return {"has_error": False, "error": None}
+
+    return {"has_error": True, "error": ERROR_BUFFER[-1]}
+
+
+@app.post("/test/failure", summary="Simulate infrastructure service failures")
+def trigger_failure(req: FailureSimulationRequest) -> Dict[str, Any]:
+    if not ENABLE_FAILURE_SIMULATION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Failure simulation is disabled in this environment.",
+        )
+
+    mode = req.mode.strip().lower()
+    if mode == "unhealthy":
+        HEALTH_STATE["is_healthy"] = False
+        HEALTH_STATE["degraded_since"] = time.time()
+        HEALTH_STATE["failure_reason"] = req.reason or "Simulated service degradation"
+        APP_HEALTH_STATUS.set(0)
         return {
             "status": "simulated_failure_activated",
-            "mode": mode.value,
+            "mode": "unhealthy",
             "message": "Application health status set to unhealthy (HTTP 503).",
         }
-
-    elif mode in (FailureMode.HEALTHY, FailureMode.RECOVER):
-        app_state.reset_health()
-        logger.info("Application health restored manually via test endpoint.")
+    elif mode == "healthy":
+        HEALTH_STATE["is_healthy"] = True
+        HEALTH_STATE["degraded_since"] = None
+        HEALTH_STATE["failure_reason"] = None
+        APP_HEALTH_STATUS.set(1)
         return {
-            "status": "healthy_restored",
-            "mode": mode.value,
+            "status": "simulated_health_restored",
+            "mode": "healthy",
             "message": "Application health status restored to healthy (HTTP 200).",
         }
-
-    elif mode == FailureMode.CRASH:
-        logger.critical("Simulated crash requested. Application process terminating in 200ms.")
-
-        async def delayed_crash() -> None:
-            await asyncio.sleep(0.2)
-            os._exit(1)
-
-        asyncio.create_task(delayed_crash())
-        return {
-            "status": "crash_scheduled",
-            "mode": mode.value,
-            "message": "Application process will exit with code 1 shortly.",
-        }
-
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"Unsupported failure mode: {mode}",
-    )
+    elif mode == "crash":
+        HEALTH_STATE["is_healthy"] = False
+        HEALTH_STATE["degraded_since"] = time.time()
+        HEALTH_STATE["failure_reason"] = "Process terminated unexpectedly"
+        APP_HEALTH_STATUS.set(0)
+        sys.exit(1)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid simulation mode '{req.mode}'. Supported modes: healthy, unhealthy, crash.",
+        )
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # ==============================================================================
-# Dimitri Self-Healing Agent - Dockerfile (Phase 4)
+# Dimitri Self-Healing Agent - Dockerfile (Phase 5)
 # ==============================================================================
 
 FROM python:3.12-slim AS runtime
@@ -20,6 +20,7 @@ RUN mkdir -p /app/data && chown -R 10001:10001 /app/data
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY diagnostics/ ./diagnostics/
 COPY *.py .
 
 USER 10001:10001

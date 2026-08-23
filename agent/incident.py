@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 4)
-Incident Manager & Autonomous Self-Healing Coordinator
+Dimitri — Self-Healing Server (Phase 5)
+Incident Manager & Autonomous Diagnostics Coordinator
 """
 
 import datetime
@@ -9,7 +9,13 @@ import time
 from typing import Optional
 
 from config import AgentConfig, config as default_config
+from diagnostics.diagnosis import CodeDiagnosisEngine
+from diagnostics.evidence import ErrorEvidence
 from metrics import (
+    CODE_DIAGNOSES_HIGH_CONFIDENCE_TOTAL,
+    CODE_DIAGNOSES_LOW_CONFIDENCE_TOTAL,
+    CODE_DIAGNOSES_TOTAL,
+    CODE_ERRORS_TOTAL,
     INCIDENTS_ACTIVE,
     INCIDENTS_TOTAL,
     INCIDENT_RESOLUTION_SECONDS,
@@ -35,7 +41,7 @@ logger = logging.getLogger("dimitri.incident")
 
 
 class IncidentManager:
-    """Coordinates deterministic self-healing lifecycle for Dimitri."""
+    """Coordinates self-healing recovery and code diagnostics for Dimitri."""
 
     def __init__(
         self,
@@ -44,51 +50,141 @@ class IncidentManager:
         policy_engine: Optional[PolicyEngine] = None,
         remediation_engine: Optional[RemediationEngine] = None,
         verifier: Optional[RecoveryVerifier] = None,
+        diagnosis_engine: Optional[CodeDiagnosisEngine] = None,
     ) -> None:
         self.config = agent_config or default_config
         self.storage = storage or SQLiteIncidentStorage(self.config.sqlite_db_path)
         self.policy_engine = policy_engine or PolicyEngine()
         self.remediation_engine = remediation_engine or RemediationEngine(self.config)
         self.verifier = verifier or RecoveryVerifier(self.config)
-
-    def diagnose_failure(self, health_result: HealthCheckResult) -> DiagnosisResult:
-        """
-        Deterministic diagnosis for known failure conditions.
-        Architecturally extensible for future AI diagnostic plugins.
-        """
-        reason = health_result.failure_reason or "Health probe failure"
-
-        if health_result.status_code == 503 or "503" in reason:
-            return DiagnosisResult(
-                failure_type=FailureType.APPLICATION_UNHEALTHY,
-                root_cause="APPLICATION_HEALTHCHECK_FAILED_503",
-                confidence=1.0,
-                recommended_action=RecoveryAction.RESTART_CONTAINER,
-                details={"reason": reason, "status_code": health_result.status_code},
-            )
-        elif health_result.detection_source == "connection_failure":
-            return DiagnosisResult(
-                failure_type=FailureType.PROCESS_CRASH,
-                root_cause="APPLICATION_PROCESS_UNREACHABLE",
-                confidence=1.0,
-                recommended_action=RecoveryAction.RESTART_CONTAINER,
-                details={"reason": reason},
-            )
-        else:
-            return DiagnosisResult(
-                failure_type=FailureType.APPLICATION_UNHEALTHY,
-                root_cause="UNKNOWN_SERVICE_DEGRADATION",
-                confidence=0.8,
-                recommended_action=RecoveryAction.RESTART_CONTAINER,
-                details={"reason": reason, "status_code": health_result.status_code},
-            )
+        self.diagnosis_engine = diagnosis_engine or CodeDiagnosisEngine()
 
     def handle_failure(self, health_result: HealthCheckResult) -> Incident:
-        """Execute complete self-healing workflow on detected failure."""
+        """Route failure to either Code Diagnostics or Infrastructure Recovery."""
+        if health_result.is_code_error:
+            return self._handle_code_error(health_result)
+        return self._handle_infrastructure_failure(health_result)
+
+    def _handle_code_error(self, health_result: HealthCheckResult) -> Incident:
+        """
+        Execute Phase 5 Application Code Error Diagnosis Lifecycle:
+        DETECTED -> DIAGNOSING -> EVIDENCE_COLLECTED -> DIAGNOSIS_COMPLETE ->
+        REPAIR_PROPOSED -> WAITING_FOR_REPAIR
+        """
+        service = "test-app"
+        incident_id = self.storage.next_incident_id()
+        payload = health_result.error_payload or {}
+        exc_type = payload.get("exception_type", "UnknownError")
+        exc_msg = payload.get("message", "")
+        raw_tb = payload.get("traceback", "")
+
+        # 1. Open Code Incident in DETECTED state
+        incident = Incident(
+            incident_id=incident_id,
+            service=service,
+            failure_type=FailureType.APPLICATION_CODE_ERROR,
+            severity=IncidentSeverity.HIGH,
+            status=IncidentStatus.DETECTED,
+            detection_source=health_result.detection_source,
+            description=f"Application Code Exception: {exc_type} - {exc_msg}",
+            error_details=payload,
+            exception_type=exc_type,
+            traceback_str=raw_tb,
+        )
+        incident.transition_to(
+            new_status=IncidentStatus.DETECTED,
+            event_type="code_error_detected",
+            details={"exception_type": exc_type, "message": exc_msg},
+        )
+        self.storage.save_incident(incident)
+
+        INCIDENTS_TOTAL.labels(service=service, failure_type="APPLICATION_CODE_ERROR").inc()
+        CODE_ERRORS_TOTAL.labels(service=service, exception_type=exc_type).inc()
+        logger.warning("Code Error Incident Opened: %s for %s (%s)", incident_id, service, exc_type)
+
+        # 2. Transition to DIAGNOSING & Collect Evidence
+        incident.transition_to(new_status=IncidentStatus.DIAGNOSING, event_type="code_diagnosis_started")
+        evidence = ErrorEvidence(
+            incident_id=incident_id,
+            service=service,
+            exception_type=exc_type,
+            exception_message=exc_msg,
+            raw_traceback=raw_tb,
+            app_version="0.1.0",
+            endpoint=payload.get("endpoint"),
+            method=payload.get("method"),
+            recent_logs=[f"{exc_type}: {exc_msg}"],
+            health_state={"status": "degraded_by_exception"},
+        )
+        incident.evidence_data = evidence.model_dump()
+        incident.transition_to(
+            new_status=IncidentStatus.EVIDENCE_COLLECTED,
+            event_type="evidence_collected",
+            details=evidence.to_summary_dict(),
+        )
+        self.storage.save_incident(incident)
+
+        # 3. Formulate Structured Diagnosis
+        diagnosis = self.diagnosis_engine.diagnose(evidence)
+
+        # 4. Transition to DIAGNOSIS_COMPLETE
+        incident.source_file = diagnosis.affected_file
+        incident.source_line = diagnosis.affected_line
+        incident.source_function = diagnosis.affected_function
+        incident.diagnosis = diagnosis.root_cause
+        incident.confidence = diagnosis.confidence
+        incident.confidence_category = diagnosis.confidence_category
+        incident.risk_level = diagnosis.risk_level
+        incident.transition_to(
+            new_status=IncidentStatus.DIAGNOSIS_COMPLETE,
+            event_type="diagnosis_formulated",
+            details={
+                "root_cause": diagnosis.root_cause,
+                "confidence": diagnosis.confidence,
+                "category": diagnosis.confidence_category,
+                "affected_file": diagnosis.affected_file,
+                "affected_line": diagnosis.affected_line,
+            },
+        )
+        self.storage.save_incident(incident)
+
+        # Update telemetry
+        CODE_DIAGNOSES_TOTAL.labels(service=service, confidence_category=diagnosis.confidence_category).inc()
+        if diagnosis.confidence >= 0.90:
+            CODE_DIAGNOSES_HIGH_CONFIDENCE_TOTAL.labels(service=service).inc()
+        elif diagnosis.confidence < 0.70:
+            CODE_DIAGNOSES_LOW_CONFIDENCE_TOTAL.labels(service=service).inc()
+
+        # 5. Formulate Repair Plan & Transition to REPAIR_PROPOSED
+        incident.proposed_repair = diagnosis.repair_plan.model_dump()
+        incident.recovery_action = RecoveryAction.PROPOSE_CODE_REPAIR
+        incident.transition_to(
+            new_status=IncidentStatus.REPAIR_PROPOSED,
+            event_type="repair_plan_generated",
+            details={"steps_count": len(diagnosis.repair_plan.steps)},
+        )
+
+        # 6. Final State for Phase 5: WAITING_FOR_REPAIR (NO automatic code modification!)
+        incident.transition_to(
+            new_status=IncidentStatus.WAITING_FOR_REPAIR,
+            event_type="waiting_for_repair",
+            result="AWAITING_HUMAN_OR_FUTURE_AI_REPAIR",
+            details={"safety_notice": "No automatic code modification permitted in Phase 5."},
+        )
+        self.storage.save_incident(incident)
+        logger.info(
+            "Incident %s Diagnosis Complete: root_cause=%s (Confidence: %.2f) -> Status: WAITING_FOR_REPAIR",
+            incident.incident_id,
+            diagnosis.root_cause,
+            diagnosis.confidence,
+        )
+        return incident
+
+    def _handle_infrastructure_failure(self, health_result: HealthCheckResult) -> Incident:
+        """Phase 4 Infrastructure failure handling with container restart."""
         service = "test-app"
         active_incident = self.storage.get_active_incident(service)
 
-        # 1. Create or retrieve active incident
         if not active_incident:
             incident_id = self.storage.next_incident_id()
             active_incident = Incident(
@@ -114,14 +210,11 @@ class IncidentManager:
         start_time = time.time()
         incident = active_incident
 
-        # 2. Check if already escalated
         if incident.status == IncidentStatus.ESCALATED:
-            logger.info("Incident %s is already ESCALATED. Awaiting human intervention.", incident.incident_id)
             return incident
 
-        # 3. Diagnosis phase
         incident.transition_to(new_status=IncidentStatus.DIAGNOSING, event_type="diagnosis_started")
-        diagnosis = self.diagnose_failure(health_result)
+        diagnosis = self._diagnose_infrastructure(health_result)
         incident.failure_type = diagnosis.failure_type
         incident.diagnosis = diagnosis.root_cause
         incident.recovery_action = diagnosis.recommended_action
@@ -131,21 +224,13 @@ class IncidentManager:
             details=diagnosis.model_dump(),
         )
         self.storage.save_incident(incident)
-        logger.info(
-            "Incident %s Diagnosed: root_cause=%s, action=%s",
-            incident.incident_id,
-            diagnosis.root_cause,
-            diagnosis.recommended_action.value,
-        )
 
-        # 4. Policy Engine Evaluation
         policy_decision = self.policy_engine.evaluate_action(
             action=diagnosis.recommended_action,
             service=service,
             incident=incident,
         )
         if not policy_decision.is_allowed:
-            logger.critical("Remediation Rejected by Policy: %s", policy_decision.reason)
             incident.transition_to(
                 new_status=IncidentStatus.ESCALATED,
                 event_type="policy_rejection_escalation",
@@ -157,7 +242,6 @@ class IncidentManager:
             INCIDENTS_ACTIVE.labels(service=service).set(0)
             return incident
 
-        # 5. Execute Safe Remediation
         action = diagnosis.recommended_action
         RECOVERY_ATTEMPTS_TOTAL.labels(service=service, action=action.value).inc()
 
@@ -170,7 +254,6 @@ class IncidentManager:
             return incident
 
         if not remediation_result.success:
-            logger.warning("Remediation attempt %d failed for %s", incident.recovery_attempts, incident.incident_id)
             if incident.recovery_attempts >= self.config.max_recovery_attempts:
                 incident.transition_to(
                     new_status=IncidentStatus.ESCALATED,
@@ -182,7 +265,6 @@ class IncidentManager:
             self.storage.save_incident(incident)
             return incident
 
-        # 6. Verification Phase
         verification_result = self.verifier.verify_recovery(incident)
         self.storage.save_incident(incident)
 
@@ -193,7 +275,6 @@ class IncidentManager:
             INCIDENTS_ACTIVE.labels(service=service).set(0)
             logger.info("Incident %s successfully RESOLVED in %.1fs.", incident.incident_id, resolution_seconds)
         else:
-            logger.warning("Verification failed for incident %s", incident.incident_id)
             if incident.recovery_attempts >= self.config.max_recovery_attempts:
                 incident.transition_to(
                     new_status=IncidentStatus.ESCALATED,
@@ -205,3 +286,30 @@ class IncidentManager:
             self.storage.save_incident(incident)
 
         return incident
+
+    def _diagnose_infrastructure(self, health_result: HealthCheckResult) -> DiagnosisResult:
+        reason = health_result.failure_reason or "Health probe failure"
+        if health_result.status_code == 503 or "503" in reason:
+            return DiagnosisResult(
+                failure_type=FailureType.APPLICATION_UNHEALTHY,
+                root_cause="APPLICATION_HEALTHCHECK_FAILED_503",
+                confidence=1.0,
+                recommended_action=RecoveryAction.RESTART_CONTAINER,
+                details={"reason": reason, "status_code": health_result.status_code},
+            )
+        elif health_result.detection_source == "connection_failure":
+            return DiagnosisResult(
+                failure_type=FailureType.PROCESS_CRASH,
+                root_cause="APPLICATION_PROCESS_UNREACHABLE",
+                confidence=1.0,
+                recommended_action=RecoveryAction.RESTART_CONTAINER,
+                details={"reason": reason},
+            )
+        else:
+            return DiagnosisResult(
+                failure_type=FailureType.APPLICATION_UNHEALTHY,
+                root_cause="UNKNOWN_SERVICE_DEGRADATION",
+                confidence=0.8,
+                recommended_action=RecoveryAction.RESTART_CONTAINER,
+                details={"reason": reason, "status_code": health_result.status_code},
+            )

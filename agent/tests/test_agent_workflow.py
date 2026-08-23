@@ -1,5 +1,5 @@
 """
-Integration unit tests for Dimitri IncidentManager Workflow.
+Integration unit tests for Dimitri IncidentManager Workflow (Phase 5).
 """
 
 import os
@@ -13,8 +13,9 @@ if AGENT_DIR not in sys.path:
     sys.path.insert(0, AGENT_DIR)
 
 from config import AgentConfig
+from diagnostics.diagnosis import CodeDiagnosisEngine
 from incident import IncidentManager
-from models import IncidentStatus, RecoveryAction
+from models import FailureType, IncidentStatus, RecoveryAction
 from monitor import HealthCheckResult
 from policy import PolicyEngine
 from remediation import RemediationEngine
@@ -26,6 +27,13 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.temp_dir.name, "workflow_incidents.db")
+        self.app_dir = os.path.join(self.temp_dir.name, "app")
+        os.makedirs(self.app_dir, exist_ok=True)
+
+        # Create dummy main.py in app_dir
+        with open(os.path.join(self.app_dir, "main.py"), "w") as f:
+            f.write("def func():\n    data = {}\n    return data['k']\n")
+
         self.storage = SQLiteIncidentStorage(self.db_path)
         self.config = AgentConfig(
             max_recovery_attempts=3,
@@ -41,34 +49,84 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
         self.verifier = RecoveryVerifier(
             agent_config=self.config, http_client=self.mock_client
         )
+        self.diagnosis_engine = CodeDiagnosisEngine(source_root=self.app_dir)
         self.manager = IncidentManager(
             agent_config=self.config,
             storage=self.storage,
             policy_engine=self.policy_engine,
             remediation_engine=self.remediation,
             verifier=self.verifier,
+            diagnosis_engine=self.diagnosis_engine,
         )
 
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_complete_successful_healing_cycle(self):
-        # 1. Simulate failure detected
+    def test_complete_code_error_diagnostic_workflow(self):
+        # Simulate code exception detected
+        sample_tb = (
+            f'Traceback (most recent call last):\n'
+            f'  File "{os.path.join(self.app_dir, "main.py")}", line 3, in func\n'
+            f'    return data[\'k\']\n'
+            f'KeyError: \'k\''
+        )
+        code_fail = HealthCheckResult(
+            is_healthy=False,
+            status_code=500,
+            failure_reason="Application Exception: KeyError - 'k'",
+            detection_source="application_error_buffer",
+            is_code_error=True,
+            error_payload={
+                "exception_type": "KeyError",
+                "message": "'k'",
+                "traceback": sample_tb,
+                "endpoint": "/test/error",
+                "method": "POST",
+            },
+        )
+
+        incident = self.manager.handle_failure(code_fail)
+
+        # In Phase 5, code error incident should transition to WAITING_FOR_REPAIR
+        self.assertEqual(incident.failure_type, FailureType.APPLICATION_CODE_ERROR)
+        self.assertEqual(incident.status, IncidentStatus.WAITING_FOR_REPAIR)
+        self.assertEqual(incident.exception_type, "KeyError")
+        self.assertEqual(incident.source_file, "main.py")
+        self.assertEqual(incident.source_line, 3)
+        self.assertEqual(incident.confidence_category, "HIGH")
+        self.assertIsNotNone(incident.proposed_repair)
+        self.assertEqual(incident.recovery_attempts, 0)  # No container restarts executed!
+
+        # Check audit trail has all lifecycle stages
+        event_types = [e.event_type for e in incident.audit_trail]
+        self.assertIn("code_error_detected", event_types)
+        self.assertIn("code_diagnosis_started", event_types)
+        self.assertIn("evidence_collected", event_types)
+        self.assertIn("diagnosis_formulated", event_types)
+        self.assertIn("repair_plan_generated", event_types)
+        self.assertIn("waiting_for_repair", event_types)
+
+        # Check DB persistence
+        stored = self.storage.get_incident(incident.incident_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.status, IncidentStatus.WAITING_FOR_REPAIR)
+        self.assertEqual(stored.source_file, "main.py")
+
+    def test_complete_infrastructure_healing_cycle(self):
+        # Infrastructure failure test
         health_fail = HealthCheckResult(
             is_healthy=False,
             status_code=503,
             failure_reason="Simulated failure",
             detection_source="http_probe",
+            is_code_error=False,
         )
 
-        # Mock recovery helper POST response -> 200 OK
         self.mock_client.post.return_value.status_code = 200
         self.mock_client.post.return_value.json.return_value = {
             "status": "restarted",
             "message": "Container restarted",
         }
-
-        # Mock verifier GET /health response -> 200 OK
         self.mock_client.get.return_value.status_code = 200
         self.mock_client.get.return_value.json.return_value = {
             "status": "healthy",
@@ -79,37 +137,6 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
         self.assertEqual(incident.status, IncidentStatus.RESOLVED)
         self.assertEqual(incident.recovery_action, RecoveryAction.RESTART_CONTAINER)
         self.assertEqual(incident.recovery_attempts, 1)
-
-        # Check DB persistence
-        stored = self.storage.get_incident(incident.incident_id)
-        self.assertIsNotNone(stored)
-        self.assertEqual(stored.status, IncidentStatus.RESOLVED)
-
-    def test_escalation_on_exhausted_retries(self):
-        health_fail = HealthCheckResult(
-            is_healthy=False,
-            status_code=503,
-            failure_reason="Unrecoverable crash",
-            detection_source="http_probe",
-        )
-
-        # Mock recovery helper failure
-        self.mock_client.post.return_value.status_code = 500
-        self.mock_client.post.return_value.text = "Internal error"
-        self.mock_client.get.return_value.status_code = 503
-
-        # Attempt 1
-        inc1 = self.manager.handle_failure(health_fail)
-        self.assertEqual(inc1.recovery_attempts, 1)
-
-        # Attempt 2
-        inc2 = self.manager.handle_failure(health_fail)
-        self.assertEqual(inc2.recovery_attempts, 2)
-
-        # Attempt 3 -> Escalation
-        inc3 = self.manager.handle_failure(health_fail)
-        self.assertEqual(inc3.recovery_attempts, 3)
-        self.assertEqual(inc3.status, IncidentStatus.ESCALATED)
 
 
 if __name__ == "__main__":

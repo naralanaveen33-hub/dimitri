@@ -1,204 +1,234 @@
 """
-Dimitri — Self-Healing Server (Phase 4)
-Incident Persistence Layer (SQLite Implementation with Extensible Protocol)
+Dimitri — Self-Healing Server (Phase 5)
+SQLite Incident Ledger & Persistence Layer with Automatic Schema Migration
 """
 
 import abc
 import datetime
 import json
+import logging
 import os
 import sqlite3
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from models import AuditEvent, Incident, IncidentStatus
+from models import AuditEvent, FailureType, Incident, IncidentSeverity, IncidentStatus, RecoveryAction
+
+logger = logging.getLogger("dimitri.storage")
 
 
 class IncidentStorage(abc.ABC):
-    """Abstract interface for incident storage backend."""
+    """Abstract interface for Dimitri incident ledger."""
 
     @abc.abstractmethod
     def save_incident(self, incident: Incident) -> None:
-        """Persist or update an incident and its latest audit events."""
-        pass
+        raise NotImplementedError
 
     @abc.abstractmethod
     def get_incident(self, incident_id: str) -> Optional[Incident]:
-        """Retrieve an incident by unique ID."""
-        pass
+        raise NotImplementedError
 
     @abc.abstractmethod
-    def get_active_incident(self, service: str = "test-app") -> Optional[Incident]:
-        """Retrieve currently active non-resolved incident for a given service."""
-        pass
+    def get_active_incident(self, service: str) -> Optional[Incident]:
+        raise NotImplementedError
 
     @abc.abstractmethod
-    def list_incidents(
-        self, status: Optional[IncidentStatus] = None, limit: int = 100
-    ) -> List[Incident]:
-        """List past and current incidents with optional status filter."""
-        pass
+    def list_incidents(self, limit: int = 50) -> List[Incident]:
+        raise NotImplementedError
 
     @abc.abstractmethod
     def next_incident_id(self) -> str:
-        """Generate next sequential unique incident ID."""
-        pass
+        raise NotImplementedError
 
 
 class SQLiteIncidentStorage(IncidentStorage):
-    """Production-quality SQLite storage implementation."""
+    """Production-grade SQLite persistence backend."""
 
-    def __init__(self, db_path: str = "./data/incidents.db") -> None:
+    def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self._init_db()
 
     def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
+        conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 
     def _init_db(self) -> None:
+        """Initialize or upgrade database schema."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS incidents (
                     incident_id TEXT PRIMARY KEY,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
                     service TEXT NOT NULL,
                     failure_type TEXT NOT NULL,
                     severity TEXT NOT NULL,
                     status TEXT NOT NULL,
-                    detection_source TEXT NOT NULL,
-                    description TEXT NOT NULL,
+                    detection_source TEXT,
+                    description TEXT,
+                    error_details TEXT,
                     diagnosis TEXT,
                     recovery_action TEXT,
-                    recovery_attempts INTEGER NOT NULL DEFAULT 0,
-                    recovery_result TEXT,
+                    recovery_attempts INTEGER DEFAULT 0,
+                    exception_type TEXT,
+                    traceback_str TEXT,
+                    source_file TEXT,
+                    source_line INTEGER,
+                    source_function TEXT,
+                    confidence REAL,
+                    confidence_category TEXT,
+                    risk_level TEXT,
+                    proposed_repair TEXT,
+                    evidence_data TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
                     resolved_at TEXT,
-                    error_details TEXT,
-                    audit_trail TEXT
+                    audit_trail TEXT NOT NULL
                 )
                 """
             )
+
+            # Auto-migration: Check for missing columns and alter table if needed
+            cursor.execute("PRAGMA table_info(incidents)")
+            existing_columns = {row["name"] for row in cursor.fetchall()}
+
+            new_columns = [
+                ("exception_type", "TEXT"),
+                ("traceback_str", "TEXT"),
+                ("source_file", "TEXT"),
+                ("source_line", "INTEGER"),
+                ("source_function", "TEXT"),
+                ("confidence", "REAL"),
+                ("confidence_category", "TEXT"),
+                ("risk_level", "TEXT"),
+                ("proposed_repair", "TEXT"),
+                ("evidence_data", "TEXT"),
+            ]
+
+            for col_name, col_type in new_columns:
+                if col_name not in existing_columns:
+                    logger.info("Migrating SQLite schema: Adding column %s %s", col_name, col_type)
+                    cursor.execute(f"ALTER TABLE incidents ADD COLUMN {col_name} {col_type}")
+
             cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS incident_audit_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    incident_id TEXT NOT NULL,
-                    timestamp TEXT NOT NULL,
-                    event_type TEXT NOT NULL,
-                    service TEXT NOT NULL,
-                    action TEXT,
-                    attempt INTEGER,
-                    result TEXT,
-                    details TEXT,
-                    FOREIGN KEY (incident_id) REFERENCES incidents (incident_id)
-                )
-                """
+                "CREATE INDEX IF NOT EXISTS idx_incidents_service_status ON incidents (service, status)"
             )
             cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents (status)"
-            )
-            cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_audit_incident ON incident_audit_events (incident_id)"
+                "CREATE INDEX IF NOT EXISTS idx_incidents_created_at ON incidents (created_at)"
             )
             conn.commit()
 
     def next_incident_id(self) -> str:
-        current_year = datetime.datetime.now(datetime.timezone.utc).year
+        """Generate sequential, human-readable ID e.g. INC-2026-000001."""
+        year = datetime.datetime.now(datetime.timezone.utc).year
+        prefix = f"INC-{year}-"
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT COUNT(*) as count FROM incidents WHERE incident_id LIKE ?",
-                (f"INC-{current_year}-%",),
+                "SELECT COUNT(*) FROM incidents WHERE incident_id LIKE ?",
+                (f"{prefix}%",),
             )
-            count = cursor.fetchone()["count"] + 1
-            return f"INC-{current_year}-{count:06d}"
+            count = cursor.fetchone()[0]
+            next_num = count + 1
+            return f"{prefix}{next_num:06d}"
 
     def save_incident(self, incident: Incident) -> None:
+        """Atomically insert or replace incident."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO incidents (
-                    incident_id, created_at, updated_at, service, failure_type,
-                    severity, status, detection_source, description, diagnosis,
-                    recovery_action, recovery_attempts, recovery_result, resolved_at,
-                    error_details, audit_trail
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(incident_id) DO UPDATE SET
-                    updated_at = excluded.updated_at,
-                    status = excluded.status,
-                    diagnosis = excluded.diagnosis,
-                    recovery_action = excluded.recovery_action,
-                    recovery_attempts = excluded.recovery_attempts,
-                    recovery_result = excluded.recovery_result,
-                    resolved_at = excluded.resolved_at,
-                    error_details = excluded.error_details,
-                    audit_trail = excluded.audit_trail
+                INSERT OR REPLACE INTO incidents (
+                    incident_id, service, failure_type, severity, status,
+                    detection_source, description, error_details, diagnosis,
+                    recovery_action, recovery_attempts, exception_type, traceback_str,
+                    source_file, source_line, source_function, confidence,
+                    confidence_category, risk_level, proposed_repair, evidence_data,
+                    created_at, updated_at, resolved_at, audit_trail
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     incident.incident_id,
-                    incident.created_at,
-                    incident.updated_at,
                     incident.service,
                     incident.failure_type.value,
                     incident.severity.value,
                     incident.status.value,
                     incident.detection_source,
                     incident.description,
+                    json.dumps(incident.error_details),
                     incident.diagnosis,
                     incident.recovery_action.value if incident.recovery_action else None,
                     incident.recovery_attempts,
-                    incident.recovery_result,
-                    incident.resolved_at,
-                    json.dumps(incident.error_details) if incident.error_details else None,
-                    json.dumps([e.model_dump() for e in incident.audit_trail]),
+                    incident.exception_type,
+                    incident.traceback_str,
+                    incident.source_file,
+                    incident.source_line,
+                    incident.source_function,
+                    incident.confidence,
+                    incident.confidence_category,
+                    incident.risk_level,
+                    json.dumps(incident.proposed_repair) if incident.proposed_repair else None,
+                    json.dumps(incident.evidence_data) if incident.evidence_data else None,
+                    incident.created_at.isoformat(),
+                    incident.updated_at.isoformat(),
+                    incident.resolved_at.isoformat() if incident.resolved_at else None,
+                    json.dumps([e.model_dump(mode="json") for e in incident.audit_trail]),
                 ),
             )
-
-            # Persist latest audit events
-            for event in incident.audit_trail:
-                cursor.execute(
-                    """
-                    INSERT OR IGNORE INTO incident_audit_events (
-                        incident_id, timestamp, event_type, service, action,
-                        attempt, result, details
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        event.incident_id,
-                        event.timestamp,
-                        event.event_type,
-                        event.service,
-                        event.action,
-                        event.attempt,
-                        event.result,
-                        json.dumps(event.details) if event.details else None,
-                    ),
-                )
             conn.commit()
+
+    def _row_to_incident(self, row: sqlite3.Row) -> Incident:
+        audit_raw = json.loads(row["audit_trail"]) if row["audit_trail"] else []
+        audit_events = [AuditEvent(**e) for e in audit_raw]
+
+        keys = row.keys()
+        return Incident(
+            incident_id=row["incident_id"],
+            service=row["service"],
+            failure_type=FailureType(row["failure_type"]),
+            severity=IncidentSeverity(row["severity"]),
+            status=IncidentStatus(row["status"]),
+            detection_source=row["detection_source"] or "health_probe",
+            description=row["description"] or "",
+            error_details=json.loads(row["error_details"]) if row["error_details"] else {},
+            diagnosis=row["diagnosis"],
+            recovery_action=RecoveryAction(row["recovery_action"]) if row["recovery_action"] else None,
+            recovery_attempts=row["recovery_attempts"],
+            exception_type=row["exception_type"] if "exception_type" in keys else None,
+            traceback_str=row["traceback_str"] if "traceback_str" in keys else None,
+            source_file=row["source_file"] if "source_file" in keys else None,
+            source_line=row["source_line"] if "source_line" in keys else None,
+            source_function=row["source_function"] if "source_function" in keys else None,
+            confidence=row["confidence"] if "confidence" in keys else None,
+            confidence_category=row["confidence_category"] if "confidence_category" in keys else None,
+            risk_level=row["risk_level"] if "risk_level" in keys else None,
+            proposed_repair=json.loads(row["proposed_repair"]) if ("proposed_repair" in keys and row["proposed_repair"]) else None,
+            evidence_data=json.loads(row["evidence_data"]) if ("evidence_data" in keys and row["evidence_data"]) else None,
+            created_at=datetime.datetime.fromisoformat(row["created_at"]),
+            updated_at=datetime.datetime.fromisoformat(row["updated_at"]),
+            resolved_at=datetime.datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
+            audit_trail=audit_events,
+        )
 
     def get_incident(self, incident_id: str) -> Optional[Incident]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT * FROM incidents WHERE incident_id = ?", (incident_id,)
-            )
+            cursor.execute("SELECT * FROM incidents WHERE incident_id = ?", (incident_id,))
             row = cursor.fetchone()
             if not row:
                 return None
             return self._row_to_incident(row)
 
-    def get_active_incident(self, service: str = "test-app") -> Optional[Incident]:
+    def get_active_incident(self, service: str) -> Optional[Incident]:
+        """Return the currently unresolved incident for service, if any."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT * FROM incidents
-                WHERE service = ? AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED')
+                SELECT * FROM incidents 
+                WHERE service = ? 
+                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR')
                 ORDER BY created_at DESC LIMIT 1
                 """,
                 (service,),
@@ -208,44 +238,12 @@ class SQLiteIncidentStorage(IncidentStorage):
                 return None
             return self._row_to_incident(row)
 
-    def list_incidents(
-        self, status: Optional[IncidentStatus] = None, limit: int = 100
-    ) -> List[Incident]:
+    def list_incidents(self, limit: int = 50) -> List[Incident]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            if status:
-                cursor.execute(
-                    "SELECT * FROM incidents WHERE status = ? ORDER BY created_at DESC LIMIT ?",
-                    (status.value, limit),
-                )
-            else:
-                cursor.execute(
-                    "SELECT * FROM incidents ORDER BY created_at DESC LIMIT ?",
-                    (limit,),
-                )
+            cursor.execute(
+                "SELECT * FROM incidents ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            )
             rows = cursor.fetchall()
             return [self._row_to_incident(r) for r in rows]
-
-    def _row_to_incident(self, row: sqlite3.Row) -> Incident:
-        audit_raw = json.loads(row["audit_trail"]) if row["audit_trail"] else []
-        error_details = (
-            json.loads(row["error_details"]) if row["error_details"] else None
-        )
-        return Incident(
-            incident_id=row["incident_id"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            service=row["service"],
-            failure_type=row["failure_type"],
-            severity=row["severity"],
-            status=row["status"],
-            detection_source=row["detection_source"],
-            description=row["description"],
-            diagnosis=row["diagnosis"],
-            recovery_action=row["recovery_action"],
-            recovery_attempts=row["recovery_attempts"],
-            recovery_result=row["recovery_result"],
-            resolved_at=row["resolved_at"],
-            error_details=error_details,
-            audit_trail=[AuditEvent(**e) for e in audit_raw],
-        )

@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 4)
-Health Monitor & Failure Detection Engine
+Dimitri — Self-Healing Server (Phase 5)
+Health Monitor & Dual Anomaly / Code Error Detection Engine
 """
 
 import logging
@@ -18,11 +18,13 @@ class HealthCheckResult(BaseModel):
     status_code: Optional[int] = None
     failure_reason: Optional[str] = None
     detection_source: str = "health_probe"
+    is_code_error: bool = False
+    error_payload: Optional[Dict[str, Any]] = None
     details: Dict[str, Any] = {}
 
 
 class HealthMonitor:
-    """Monitors service endpoints and Prometheus metrics for failure signals."""
+    """Monitors service endpoints, error telemetry buffers, and Prometheus metrics."""
 
     def __init__(
         self,
@@ -31,19 +33,50 @@ class HealthMonitor:
     ) -> None:
         self.config = agent_config or default_config
         self.client = http_client or httpx.Client(timeout=4.0)
+        self.last_seen_error_timestamp: float = 0.0
 
     def check_health(self) -> HealthCheckResult:
         """
-        Execute dual-layer health detection:
-        1. HTTP Probe to /health
-        2. Prometheus Metric Probe (dimitri_app_health_status)
+        Execute multi-layer detection:
+        1. Check application error telemetry buffer for new unhandled exceptions.
+        2. Probe /health for service degradation (503).
         """
-        app_url = f"{self.config.test_app_url.rstrip('/')}/health"
-        prom_url = f"{self.config.prometheus_url.rstrip('/')}/api/v1/query"
+        app_base = self.config.test_app_url.rstrip("/")
+        error_buf_url = f"{app_base}/test/errors/last"
+        health_url = f"{app_base}/health"
 
-        # 1. Primary Direct Health Probe
+        # 1. Probe Application Error Buffer for Code Errors
         try:
-            resp = self.client.get(app_url)
+            err_resp = self.client.get(error_buf_url)
+            if err_resp.status_code == 200:
+                data = err_resp.json()
+                if data.get("has_error") and data.get("error"):
+                    err_info = data["error"]
+                    err_ts = float(err_info.get("timestamp", 0.0))
+                    if err_ts > self.last_seen_error_timestamp:
+                        self.last_seen_error_timestamp = err_ts
+                        exc_type = err_info.get("exception_type", "UnknownError")
+                        exc_msg = err_info.get("message", "")
+                        logger.warning(
+                            "Application Code Error intercepted: %s - %s",
+                            exc_type,
+                            exc_msg,
+                        )
+                        return HealthCheckResult(
+                            is_healthy=False,
+                            status_code=500,
+                            failure_reason=f"Application Exception: {exc_type} - {exc_msg}",
+                            detection_source="application_error_buffer",
+                            is_code_error=True,
+                            error_payload=err_info,
+                            details=err_info,
+                        )
+        except Exception as exc:
+            logger.debug("Error buffer probe error (non-fatal): %s", exc)
+
+        # 2. Standard Infrastructure / Health Probe
+        try:
+            resp = self.client.get(health_url)
             if resp.status_code == 200:
                 return HealthCheckResult(
                     is_healthy=True,
@@ -52,7 +85,6 @@ class HealthMonitor:
                     details=resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {},
                 )
             else:
-                # 503 or error status code
                 data = {}
                 try:
                     data = resp.json()
@@ -65,6 +97,7 @@ class HealthMonitor:
                     status_code=resp.status_code,
                     failure_reason=reason,
                     detection_source="http_probe",
+                    is_code_error=False,
                     details=data,
                 )
         except Exception as exc:
@@ -74,22 +107,6 @@ class HealthMonitor:
                 status_code=None,
                 failure_reason=f"Connection refused / timeout: {exc}",
                 detection_source="connection_failure",
+                is_code_error=False,
                 details={"error": str(exc)},
             )
-
-    def check_prometheus_metric(self) -> Optional[float]:
-        """Query Prometheus for dimitri_app_health_status metric value."""
-        prom_url = f"{self.config.prometheus_url.rstrip('/')}/api/v1/query"
-        try:
-            resp = self.client.get(
-                prom_url,
-                params={"query": "dimitri_app_health_status"},
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                results = data.get("data", {}).get("result", [])
-                if results:
-                    return float(results[0].get("value", [0, 0])[1])
-        except Exception as err:
-            logger.debug("Prometheus metric query error: %s", err)
-        return None

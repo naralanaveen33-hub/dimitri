@@ -1,22 +1,12 @@
 """
-Dimitri — Self-Healing Server (Phase 4)
-Incident & Telemetry Data Models
+Dimitri — Self-Healing Server (Phase 5)
+Data Models & State Machine Definitions
 """
 
 import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
-
-
-class IncidentStatus(str, Enum):
-    DETECTED = "DETECTED"
-    DIAGNOSING = "DIAGNOSING"
-    RECOVERING = "RECOVERING"
-    VERIFYING = "VERIFYING"
-    RESOLVED = "RESOLVED"
-    FAILED = "FAILED"
-    ESCALATED = "ESCALATED"
 
 
 class IncidentSeverity(str, Enum):
@@ -26,88 +16,53 @@ class IncidentSeverity(str, Enum):
     CRITICAL = "CRITICAL"
 
 
+class IncidentStatus(str, Enum):
+    DETECTED = "DETECTED"
+    DIAGNOSING = "DIAGNOSING"
+    EVIDENCE_COLLECTED = "EVIDENCE_COLLECTED"
+    DIAGNOSIS_COMPLETE = "DIAGNOSIS_COMPLETE"
+    REPAIR_PROPOSED = "REPAIR_PROPOSED"
+    WAITING_FOR_REPAIR = "WAITING_FOR_REPAIR"
+    RECOVERING = "RECOVERING"
+    VERIFYING = "VERIFYING"
+    RESOLVED = "RESOLVED"
+    FAILED = "FAILED"
+    ESCALATED = "ESCALATED"
+
+
 class FailureType(str, Enum):
     APPLICATION_UNHEALTHY = "APPLICATION_UNHEALTHY"
+    APPLICATION_CODE_ERROR = "APPLICATION_CODE_ERROR"
     PROCESS_CRASH = "PROCESS_CRASH"
-    HTTP_5XX_ERROR = "HTTP_5XX_ERROR"
-    HIGH_LATENCY = "HIGH_LATENCY"
-    UNKNOWN_FAILURE = "UNKNOWN_FAILURE"
+    RESOURCE_EXHAUSTION = "RESOURCE_EXHAUSTION"
+    NETWORK_FAILURE = "NETWORK_FAILURE"
+    CONFIG_DRIFT = "CONFIG_DRIFT"
 
 
 class RecoveryAction(str, Enum):
     RESTART_CONTAINER = "restart_container"
     RETRY_HEALTH_CHECK = "retry_health_check"
+    PROPOSE_CODE_REPAIR = "propose_code_repair"
     NOOP = "noop"
-    ESCALATE_TO_HUMAN = "escalate_to_human"
 
 
 class AuditEvent(BaseModel):
-    timestamp: str = Field(
-        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat()
+    """Immutable log entry recorded during incident lifecycle transitions."""
+    timestamp: datetime.datetime = Field(
+        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
     )
+    from_status: Optional[IncidentStatus] = None
+    to_status: IncidentStatus
     event_type: str
-    incident_id: str
-    service: str
-    action: Optional[str] = None
-    attempt: Optional[int] = None
+    action_taken: Optional[str] = None
     result: Optional[str] = None
-    details: Optional[Dict[str, Any]] = None
-
-
-class Incident(BaseModel):
-    incident_id: str
-    created_at: str = Field(
-        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat()
-    )
-    updated_at: str = Field(
-        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat()
-    )
-    service: str = "test-app"
-    failure_type: FailureType = FailureType.APPLICATION_UNHEALTHY
-    severity: IncidentSeverity = IncidentSeverity.HIGH
-    status: IncidentStatus = IncidentStatus.DETECTED
-    detection_source: str = "health_probe"
-    description: str = "Service health degradation detected"
-    diagnosis: Optional[str] = None
-    recovery_action: Optional[RecoveryAction] = None
-    recovery_attempts: int = 0
-    recovery_result: Optional[str] = None
-    resolved_at: Optional[str] = None
-    error_details: Optional[Dict[str, Any]] = None
-    audit_trail: List[AuditEvent] = Field(default_factory=list)
-
-    def transition_to(
-        self,
-        new_status: IncidentStatus,
-        event_type: str,
-        result: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
-    ) -> AuditEvent:
-        """Update status, timestamps, and record an immutable audit event."""
-        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        self.status = new_status
-        self.updated_at = now
-        if new_status == IncidentStatus.RESOLVED:
-            self.resolved_at = now
-
-        event = AuditEvent(
-            timestamp=now,
-            event_type=event_type,
-            incident_id=self.incident_id,
-            service=self.service,
-            action=self.recovery_action.value if self.recovery_action else None,
-            attempt=self.recovery_attempts,
-            result=result or new_status.value,
-            details=details,
-        )
-        self.audit_trail.append(event)
-        return event
+    details: Dict[str, Any] = Field(default_factory=dict)
 
 
 class DiagnosisResult(BaseModel):
     failure_type: FailureType
     root_cause: str
-    confidence: float = 1.0
+    confidence: float
     recommended_action: RecoveryAction
     details: Dict[str, Any] = Field(default_factory=dict)
 
@@ -117,4 +72,70 @@ class VerificationResult(BaseModel):
     status_code: Optional[int] = None
     prometheus_metric_val: Optional[float] = None
     consecutive_successes: int = 0
-    message: str
+    message: str = ""
+
+
+class Incident(BaseModel):
+    """The central state entity representing a detected system or code failure."""
+    incident_id: str
+    service: str
+    failure_type: FailureType = FailureType.APPLICATION_UNHEALTHY
+    severity: IncidentSeverity = IncidentSeverity.HIGH
+    status: IncidentStatus = IncidentStatus.DETECTED
+    detection_source: str = "health_probe"
+    description: str = ""
+    error_details: Dict[str, Any] = Field(default_factory=dict)
+
+    # Infrastructure Recovery fields
+    diagnosis: Optional[str] = None
+    recovery_action: Optional[RecoveryAction] = None
+    recovery_attempts: int = 0
+
+    # Phase 5 Code Diagnostics fields
+    exception_type: Optional[str] = None
+    traceback_str: Optional[str] = None
+    source_file: Optional[str] = None
+    source_line: Optional[int] = None
+    source_function: Optional[str] = None
+    confidence: Optional[float] = None
+    confidence_category: Optional[str] = None
+    risk_level: Optional[str] = None
+    proposed_repair: Optional[Dict[str, Any]] = None
+    evidence_data: Optional[Dict[str, Any]] = None
+
+    # Lifecycle Timestamps
+    created_at: datetime.datetime = Field(
+        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
+    )
+    updated_at: datetime.datetime = Field(
+        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
+    )
+    resolved_at: Optional[datetime.datetime] = None
+
+    # Audit Trail
+    audit_trail: List[AuditEvent] = Field(default_factory=list)
+
+    def transition_to(
+        self,
+        new_status: IncidentStatus,
+        event_type: str,
+        action: Optional[str] = None,
+        result: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Atomic state machine transition with audit logging."""
+        now = datetime.datetime.now(datetime.timezone.utc)
+        audit_event = AuditEvent(
+            timestamp=now,
+            from_status=self.status,
+            to_status=new_status,
+            event_type=event_type,
+            action_taken=action,
+            result=result,
+            details=details or {},
+        )
+        self.audit_trail.append(audit_event)
+        self.status = new_status
+        self.updated_at = now
+        if new_status == IncidentStatus.RESOLVED and not self.resolved_at:
+            self.resolved_at = now

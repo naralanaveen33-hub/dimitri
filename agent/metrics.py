@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 4)
-Prometheus Self-Healing Metrics Registry
+Dimitri — Self-Healing Server (Phase 5)
+Prometheus Self-Healing & Code Diagnostics Metrics Registry
 """
 
 from prometheus_client import (
@@ -14,6 +14,7 @@ from prometheus_client import (
 
 AGENT_REGISTRY = CollectorRegistry()
 
+# Phase 4 Operational Metrics
 INCIDENTS_TOTAL = Counter(
     "dimitri_incidents_total",
     "Total count of service incidents detected by Dimitri",
@@ -55,6 +56,35 @@ INCIDENT_RESOLUTION_SECONDS = Histogram(
     ["service"],
     registry=AGENT_REGISTRY,
     buckets=(1.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0),
+)
+
+# Phase 5 Code Error Diagnostics Metrics
+CODE_ERRORS_TOTAL = Counter(
+    "dimitri_code_errors_total",
+    "Total application code exceptions detected",
+    ["service", "exception_type"],
+    registry=AGENT_REGISTRY,
+)
+
+CODE_DIAGNOSES_TOTAL = Counter(
+    "dimitri_code_diagnoses_total",
+    "Total code defect diagnoses formulated by Dimitri",
+    ["service", "confidence_category"],
+    registry=AGENT_REGISTRY,
+)
+
+CODE_DIAGNOSES_HIGH_CONFIDENCE_TOTAL = Counter(
+    "dimitri_code_diagnoses_high_confidence_total",
+    "Total high confidence (>= 0.90) code diagnoses completed",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+CODE_DIAGNOSES_LOW_CONFIDENCE_TOTAL = Counter(
+    "dimitri_code_diagnoses_low_confidence_total",
+    "Total low confidence (< 0.70 / uncertain) code diagnoses",
+    ["service"],
+    registry=AGENT_REGISTRY,
 )
 
 

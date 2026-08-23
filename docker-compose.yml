@@ -1,16 +1,17 @@
 # ==============================================================================
-# Dimitri Self-Healing Server - Docker Compose Specification (Phase 4)
+# Dimitri Self-Healing Server - Docker Compose Specification (Phase 5)
 # ==============================================================================
 # Services:
-# - test-app: Monitored FastAPI application workload with /metrics endpoint
+# - test-app: Monitored FastAPI application workload with /metrics & /test/error
 # - recovery-helper: Minimal isolated helper exposing ONLY /services/test-app/restart
-# - agent: Autonomous Dimitri Self-Healing Daemon (NO Docker socket mounted)
+# - agent: Autonomous Dimitri Self-Healing Daemon & Code Diagnostics Engine
 # - node-exporter: Host hardware and system metrics collector
 # - prometheus: Metrics storage and telemetry scraper
 # - grafana: Real-time visualization dashboard and incident monitoring
 #
 # Security Guardrails:
 # - Dimitri Agent runs as unprivileged user without Docker socket access.
+# - Application source mounted read-only (:ro) into agent for diagnostics only.
 # - Recovery Helper is strictly isolated and allows ONLY predefined service restarts.
 # - Grafana anonymous admin access is REMOVED (safe local authentication).
 # - All host ports strictly bound to 127.0.0.1 (zero public internet exposure).
@@ -58,7 +59,6 @@ services:
       - no-new-privileges:true
 
   # 2. Narrowly Scoped Recovery Helper (Security Boundary)
-  # Only this microservice interacts with Docker daemon to restart test-app
   recovery-helper:
     build:
       context: ./agent/recovery_helper
@@ -73,7 +73,7 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # 3. Dimitri Autonomous Self-Healing Agent
+  # 3. Dimitri Autonomous Self-Healing & Code Diagnostics Agent
   # CRITICAL SECURITY RULE: No Docker socket mounted into agent container
   agent:
     build:
@@ -93,10 +93,12 @@ services:
       - DIMITRI_PROMETHEUS_URL=http://prometheus:9090
       - DIMITRI_RECOVERY_HELPER_URL=http://recovery-helper:8080
       - DIMITRI_SQLITE_DB_PATH=/app/data/incidents.db
+      - DIMITRI_APP_SOURCE_ROOT=/app_source
       - DIMITRI_AGENT_METRICS_PORT=8001
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     volumes:
       - dimitri-data:/app/data
+      - ./app:/app_source:ro
     networks:
       - dimitri-network
     depends_on:
