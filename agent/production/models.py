@@ -119,3 +119,4 @@ class ProductionConfig(BaseModel):
     production_monitoring_period_seconds: float = 300.0
     max_error_rate: float = 0.05
     max_restarts: int = 0
+    max_rollback_attempts: int = 1

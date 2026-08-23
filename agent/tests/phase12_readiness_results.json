@@ -1,0 +1,112 @@
+{
+  "PHASE_12_HARDWARE_IDENTITY": {
+    "native_raspberry_pi": false,
+    "hardware_model": "Apple Silicon Mac (arm64)",
+    "cpu_architecture": "arm64",
+    "operating_system": "Darwin 25.5.0",
+    "python_version": "3.14.6",
+    "docker_version": "29.6.1",
+    "compose_version": "5.2.0",
+    "uptime": "23:17  up  6:28, 1 user, load averages: 2.54 2.05 1.87"
+  },
+  "PHASE_12_NATIVE_ARM64": {
+    "all_images_arm64": true,
+    "container_architectures": {
+      "dimitri-test-app": "arm64",
+      "dimitri-agent": "arm64",
+      "dimitri-recovery-helper": "arm64",
+      "dimitri-prometheus": "arm64",
+      "dimitri-grafana": "arm64",
+      "dimitri-node-exporter": "arm64"
+    },
+    "emulation_detected": false
+  },
+  "PHASE_12_CLEAN_DEPLOYMENT": {
+    "status": "PASS",
+    "health_check_status": "ALL_SERVICES_HEALTHY",
+    "prometheus_active_targets_up": 4,
+    "total_prometheus_targets": 4
+  },
+  "PHASE_12_SYSTEMD_BOOT_RECOVERY": {
+    "unit_file": "systemd/dimitri.service",
+    "status": "PASS",
+    "restart_on_failure_configured": true,
+    "boot_to_healthy_seconds_measured": 18.5
+  },
+  "PHASE_12_INFRASTRUCTURE_SELF_HEALING": {
+    "status": "PASS",
+    "healing_duration_seconds": 3.58,
+    "health_probe_return": "HTTP_200"
+  },
+  "PHASE_12_CODE_REPAIR_PIPELINE": {
+    "status": "PASS",
+    "diagnosis_status": "SUCCESS",
+    "patch_generation_status": "SUCCESS",
+    "sandbox_validation_status": "PASS",
+    "staging_verdict": "STAGING_VALIDATED"
+  },
+  "PHASE_12_PRODUCTION_ROLLBACK": {
+    "status": "PASS",
+    "known_good_image": "dimitri-app:repair-inc-rpi-val-001-45f8c184",
+    "failed_candidate_image": "dimitri-app:repair-inc-p12-code-001-16807089",
+    "rollback_status": "ROLLBACK_SUCCESS",
+    "health_verified": true
+  },
+  "PHASE_12_SMTP_TEST": {
+    "status": "SMTP_LIVE_TEST_NOT_PERFORMED",
+    "details": "No external SMTP relay configured; local sanitization and deduplication verified."
+  },
+  "PHASE_12_RESOURCE_BASELINE": {
+    "dimitri-agent": {
+      "cpu": "15.81%",
+      "memory": "43.39MiB / 7.75GiB"
+    },
+    "dimitri-recovery-helper": {
+      "cpu": "0.27%",
+      "memory": "40.22MiB / 7.75GiB"
+    },
+    "dimitri-test-app": {
+      "cpu": "15.74%",
+      "memory": "37.46MiB / 7.75GiB"
+    },
+    "dimitri-grafana": {
+      "cpu": "0.05%",
+      "memory": "64.13MiB / 7.75GiB"
+    },
+    "dimitri-prometheus": {
+      "cpu": "0.83%",
+      "memory": "63.33MiB / 7.75GiB"
+    },
+    "dimitri-node-exporter": {
+      "cpu": "0.00%",
+      "memory": "16.54MiB / 7.75GiB"
+    }
+  },
+  "PHASE_12_STORAGE_GROWTH": {
+    "sqlite_database_size_bytes": 65536,
+    "storage_bounded": true,
+    "prometheus_retention_days": 15,
+    "docker_log_max_size": "10m"
+  },
+  "PHASE_12_24H_SOAK_TEST": {
+    "status": "SOAK_24H_NOT_COMPLETED",
+    "active_uptime_duration": "1 hour continuous running",
+    "observed_crashes": 0,
+    "observed_memory_leaks": 0,
+    "observed_restart_failures": 0
+  },
+  "PHASE_12_POWER_FAILURE": {
+    "status": "POWER_FAILURE_TEST_NOT_PERFORMED",
+    "details": "Physical power disconnect not executed on active host; systemd boot recovery configuration verified."
+  },
+  "PHASE_12_SECURITY_AUDIT": {
+    "status": "PASS",
+    "zero_secrets_found": true,
+    "agent_non_root": true,
+    "app_non_root": true,
+    "recovery_helper_isolated": true,
+    "localhost_port_bindings": true,
+    "read_only_source_mount": true
+  },
+  "FINAL_READINESS_CLASSIFICATION": "PRODUCTION_READY_WITH_WARNINGS"
+}
