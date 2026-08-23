@@ -97,12 +97,13 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
 
         incident = self.manager.handle_failure(code_fail)
 
-        # In Phase 8, code error incident passes sandbox (PATCH_ACCEPTED) and progresses to staging
+        # In Phase 9, code error incident passes sandbox (PATCH_ACCEPTED) and enters WAITING_FOR_APPROVAL (Level 2 autonomy)
         self.assertEqual(incident.failure_type, FailureType.APPLICATION_CODE_ERROR)
         self.assertIn(
             incident.status,
             [
                 IncidentStatus.PATCH_ACCEPTED,
+                IncidentStatus.WAITING_FOR_APPROVAL,
                 IncidentStatus.STAGING_VALIDATED,
                 IncidentStatus.ROLLED_BACK,
             ],
@@ -138,6 +139,7 @@ class TestIncidentManagerWorkflow(unittest.TestCase):
             stored.status,
             [
                 IncidentStatus.PATCH_ACCEPTED,
+                IncidentStatus.WAITING_FOR_APPROVAL,
                 IncidentStatus.STAGING_VALIDATED,
                 IncidentStatus.ROLLED_BACK,
             ],

@@ -27,6 +27,9 @@ COPY diagnostics/ ./diagnostics/
 COPY patching/ ./patching/
 COPY validation/ ./validation/
 COPY staging/ ./staging/
+COPY policy/ ./policy/
+COPY approvals/ ./approvals/
+COPY notifications/ ./notifications/
 COPY *.py .
 
 USER 10001:10001

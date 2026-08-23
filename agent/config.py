@@ -49,6 +49,38 @@ class AgentConfig(BaseModel):
         default_factory=lambda: os.getenv("DIMITRI_SQLITE_DB_PATH", "./data/incidents.db")
     )
 
+    # Phase 9: Autonomy Policy, Approvals & Notifications
+    autonomy_level: int = Field(
+        default_factory=lambda: int(os.getenv("DIMITRI_AUTONOMY_LEVEL", "2"))
+    )
+    notification_dry_run: bool = Field(
+        default_factory=lambda: os.getenv("NOTIFICATION_DRY_RUN", "true").lower() in ("true", "1", "yes")
+    )
+    smtp_host: str = Field(
+        default_factory=lambda: os.getenv("SMTP_HOST", "localhost")
+    )
+    smtp_port: int = Field(
+        default_factory=lambda: int(os.getenv("SMTP_PORT", "587"))
+    )
+    smtp_username: str = Field(
+        default_factory=lambda: os.getenv("SMTP_USERNAME", "")
+    )
+    smtp_password: str = Field(
+        default_factory=lambda: os.getenv("SMTP_PASSWORD", "")
+    )
+    smtp_from: str = Field(
+        default_factory=lambda: os.getenv("SMTP_FROM", "dimitri-alerts@localhost")
+    )
+    admin_email: str = Field(
+        default_factory=lambda: os.getenv("ADMIN_EMAIL", "admin@localhost")
+    )
+    approval_timeout_seconds: float = Field(
+        default_factory=lambda: float(os.getenv("DIMITRI_APPROVAL_TIMEOUT_SECONDS", "3600.0"))
+    )
+    approval_secret_key: str = Field(
+        default_factory=lambda: os.getenv("DIMITRI_APPROVAL_SECRET_KEY", "dimitri-secret-approval-key")
+    )
+
     # Telemetry
     metrics_port: int = Field(
         default_factory=lambda: int(os.getenv("DIMITRI_AGENT_METRICS_PORT", "8001"))

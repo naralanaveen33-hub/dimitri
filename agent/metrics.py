@@ -196,12 +196,60 @@ STAGING_ROLLBACKS_FAILED_TOTAL = Counter(
     registry=AGENT_REGISTRY,
 )
 
-STAGING_DEPLOYMENT_DURATION_SECONDS = Histogram(
-    "dimitri_staging_deployment_duration_seconds",
-    "Time taken in seconds to execute staging deployment, tests, and monitoring",
+# Phase 9 Admin Notifications & Autonomy Policy Metrics
+NOTIFICATIONS_TOTAL = Counter(
+    "dimitri_notifications_total",
+    "Total notifications triggered",
+    ["service", "event_type"],
+    registry=AGENT_REGISTRY,
+)
+
+NOTIFICATIONS_SUCCESSFUL_TOTAL = Counter(
+    "dimitri_notifications_successful_total",
+    "Total notifications successfully delivered or simulated in dry-run",
     ["service"],
     registry=AGENT_REGISTRY,
-    buckets=(1.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0),
+)
+
+NOTIFICATIONS_FAILED_TOTAL = Counter(
+    "dimitri_notifications_failed_total",
+    "Total notification dispatch failures",
+    ["service"],
+    registry=AGENT_REGISTRY,
+)
+
+APPROVAL_REQUESTS_TOTAL = Counter(
+    "dimitri_approval_requests_total",
+    "Total human approval requests generated",
+    ["service", "action"],
+    registry=AGENT_REGISTRY,
+)
+
+APPROVAL_APPROVED_TOTAL = Counter(
+    "dimitri_approval_approved_total",
+    "Total human approval requests granted",
+    ["service", "action"],
+    registry=AGENT_REGISTRY,
+)
+
+APPROVAL_REJECTED_TOTAL = Counter(
+    "dimitri_approval_rejected_total",
+    "Total human approval requests rejected",
+    ["service", "action"],
+    registry=AGENT_REGISTRY,
+)
+
+APPROVAL_EXPIRED_TOTAL = Counter(
+    "dimitri_approval_expired_total",
+    "Total human approval requests expired",
+    ["service", "action"],
+    registry=AGENT_REGISTRY,
+)
+
+AUTONOMY_LEVEL_GAUGE = Gauge(
+    "dimitri_autonomy_level",
+    "Current configured Dimitri autonomy level (1-5)",
+    registry=AGENT_REGISTRY,
 )
 
 

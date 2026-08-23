@@ -1,0 +1,41 @@
+{
+  "TEST_1_POSITIVE_INFRASTRUCTURE_RECOVERY": {
+    "incident_id": "INC-2026-000001",
+    "autonomy_level": 2,
+    "action": "RESTART_CONTAINER",
+    "decision": "ALLOWED",
+    "recovery_status": "RESOLVED",
+    "notifications_sent": [
+      "INCIDENT_DETECTED",
+      "INFRASTRUCTURE_RECOVERY_STARTED",
+      "INFRASTRUCTURE_RECOVERY_SUCCEEDED"
+    ]
+  },
+  "TEST_2_CODE_REPAIR_LEVEL_2_GATEKEEPER": {
+    "incident_id": "INC-2026-000002",
+    "autonomy_level": 2,
+    "action": "DEPLOY_STAGING",
+    "decision": "APPROVAL_REQUIRED",
+    "approval_id": "APP-1787502881-6DFE7487",
+    "incident_status": "WAITING_FOR_APPROVAL",
+    "staging_container_deployed": false
+  },
+  "TEST_3_CODE_REPAIR_LEVEL_4_STAGING_AUTONOMY": {
+    "incident_id": "INC-P9-LVL4-001",
+    "autonomy_level": 4,
+    "action": "DEPLOY_STAGING",
+    "decision": "ALLOWED",
+    "staging_status": "STAGING_VALIDATED"
+  },
+  "TEST_4_NEGATIVE_SECURITY": {
+    "unauthorized_token_blocked": true,
+    "expired_token_blocked": true,
+    "duplicate_approval_blocked": true,
+    "production_deployment_forbidden": true
+  },
+  "PRODUCTION_INTEGRITY": {
+    "production_source_status": "UNCHANGED",
+    "production_container_id": "fd5a176e5d00",
+    "production_deployment": "NO_PRODUCTION_DEPLOYMENT"
+  }
+}

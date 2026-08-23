@@ -11,7 +11,9 @@ import os
 import sqlite3
 from typing import Any, Dict, List, Optional
 
+from approvals.models import ApprovalRecord, ApprovalStatus
 from models import AuditEvent, FailureType, Incident, IncidentSeverity, IncidentStatus, RecoveryAction
+from notifications.models import NotificationDeliveryStatus, NotificationEventType, NotificationRecord, NotificationSeverity
 
 logger = logging.getLogger("dimitri.storage")
 
@@ -88,10 +90,52 @@ class SQLiteIncidentStorage(IncidentStorage):
                     sandbox_validation_report TEXT,
                     staging_deployment_report TEXT,
                     rollback_report TEXT,
+                    approval_id TEXT,
+                    notifications_sent TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     resolved_at TEXT,
                     audit_trail TEXT NOT NULL
+                )
+                """
+            )
+
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS notifications (
+                    notification_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    severity TEXT NOT NULL,
+                    recipient TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    attempt_count INTEGER DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    sent_at REAL,
+                    error_message TEXT,
+                    metadata TEXT
+                )
+                """
+            )
+
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS approvals (
+                    approval_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    requested_action TEXT NOT NULL,
+                    required_level INTEGER NOT NULL,
+                    current_level INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    approver TEXT,
+                    decision_reason TEXT,
+                    approval_token TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL,
+                    decision_at REAL,
+                    metadata TEXT
                 )
                 """
             )
@@ -118,6 +162,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                 ("sandbox_validation_report", "TEXT"),
                 ("staging_deployment_report", "TEXT"),
                 ("rollback_report", "TEXT"),
+                ("approval_id", "TEXT"),
+                ("notifications_sent", "TEXT"),
             ]
 
             for col_name, col_type in new_columns:
@@ -130,6 +176,12 @@ class SQLiteIncidentStorage(IncidentStorage):
             )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_incidents_created_at ON incidents (created_at)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_notifications_incident ON notifications (incident_id)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_approvals_incident ON approvals (incident_id)"
             )
             conn.commit()
 
@@ -161,8 +213,9 @@ class SQLiteIncidentStorage(IncidentStorage):
                     confidence_category, risk_level, proposed_repair, evidence_data,
                     patch_id, patch_branch, patch_diff, patch_validation_report,
                     sandbox_validation_report, staging_deployment_report, rollback_report,
+                    approval_id, notifications_sent,
                     created_at, updated_at, resolved_at, audit_trail
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     incident.incident_id,
@@ -193,6 +246,8 @@ class SQLiteIncidentStorage(IncidentStorage):
                     json.dumps(incident.sandbox_validation_report) if incident.sandbox_validation_report else None,
                     json.dumps(incident.staging_deployment_report) if incident.staging_deployment_report else None,
                     json.dumps(incident.rollback_report) if incident.rollback_report else None,
+                    incident.approval_id,
+                    json.dumps(incident.notifications_sent),
                     incident.created_at.isoformat(),
                     incident.updated_at.isoformat(),
                     incident.resolved_at.isoformat() if incident.resolved_at else None,
@@ -235,6 +290,8 @@ class SQLiteIncidentStorage(IncidentStorage):
             sandbox_validation_report=json.loads(row["sandbox_validation_report"]) if ("sandbox_validation_report" in keys and row["sandbox_validation_report"]) else None,
             staging_deployment_report=json.loads(row["staging_deployment_report"]) if ("staging_deployment_report" in keys and row["staging_deployment_report"]) else None,
             rollback_report=json.loads(row["rollback_report"]) if ("rollback_report" in keys and row["rollback_report"]) else None,
+            approval_id=row["approval_id"] if "approval_id" in keys else None,
+            notifications_sent=json.loads(row["notifications_sent"]) if ("notifications_sent" in keys and row["notifications_sent"]) else [],
             created_at=datetime.datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.datetime.fromisoformat(row["updated_at"]),
             resolved_at=datetime.datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
@@ -258,7 +315,7 @@ class SQLiteIncidentStorage(IncidentStorage):
                 """
                 SELECT * FROM incidents 
                 WHERE service = ? 
-                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR', 'PATCH_PROPOSED', 'PATCH_ACCEPTED', 'PATCH_REJECTED')
+                  AND status NOT IN ('RESOLVED', 'FAILED', 'ESCALATED', 'WAITING_FOR_REPAIR', 'PATCH_PROPOSED', 'PATCH_ACCEPTED', 'PATCH_REJECTED', 'STAGING_VALIDATED', 'ROLLED_BACK')
                 ORDER BY created_at DESC LIMIT 1
                 """,
                 (service,),
@@ -277,3 +334,137 @@ class SQLiteIncidentStorage(IncidentStorage):
             )
             rows = cursor.fetchall()
             return [self._row_to_incident(r) for r in rows]
+
+    # Notifications CRUD
+    def save_notification(self, record: NotificationRecord) -> None:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO notifications (
+                    notification_id, incident_id, event_type, severity, recipient,
+                    subject, body, status, attempt_count, created_at, sent_at,
+                    error_message, metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.notification_id,
+                    record.incident_id,
+                    record.event_type.value,
+                    record.severity.value,
+                    record.recipient,
+                    record.subject,
+                    record.body,
+                    record.status.value,
+                    record.attempt_count,
+                    record.created_at,
+                    record.sent_at,
+                    record.error_message,
+                    json.dumps(record.metadata),
+                ),
+            )
+            conn.commit()
+
+    def get_notifications_for_incident(self, incident_id: str) -> List[NotificationRecord]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM notifications WHERE incident_id = ? ORDER BY created_at ASC",
+                (incident_id,),
+            )
+            rows = cursor.fetchall()
+            return [
+                NotificationRecord(
+                    notification_id=r["notification_id"],
+                    incident_id=r["incident_id"],
+                    event_type=NotificationEventType(r["event_type"]),
+                    severity=NotificationSeverity(r["severity"]),
+                    recipient=r["recipient"],
+                    subject=r["subject"],
+                    body=r["body"],
+                    status=NotificationDeliveryStatus(r["status"]),
+                    attempt_count=r["attempt_count"],
+                    created_at=r["created_at"],
+                    sent_at=r["sent_at"],
+                    error_message=r["error_message"],
+                    metadata=json.loads(r["metadata"]) if r["metadata"] else {},
+                )
+                for r in rows
+            ]
+
+    # Approvals CRUD
+    def save_approval(self, record: ApprovalRecord) -> None:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT OR REPLACE INTO approvals (
+                    approval_id, incident_id, requested_action, required_level,
+                    current_level, status, approver, decision_reason, approval_token,
+                    created_at, expires_at, decision_at, metadata
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.approval_id,
+                    record.incident_id,
+                    record.requested_action,
+                    record.required_level,
+                    record.current_level,
+                    record.status.value,
+                    record.approver,
+                    record.decision_reason,
+                    record.approval_token,
+                    record.created_at,
+                    record.expires_at,
+                    record.decision_at,
+                    json.dumps(record.metadata),
+                ),
+            )
+            conn.commit()
+
+    def get_approval(self, approval_id: str) -> Optional[ApprovalRecord]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM approvals WHERE approval_id = ?", (approval_id,))
+            r = cursor.fetchone()
+            if not r:
+                return None
+            return ApprovalRecord(
+                approval_id=r["approval_id"],
+                incident_id=r["incident_id"],
+                requested_action=r["requested_action"],
+                required_level=r["required_level"],
+                current_level=r["current_level"],
+                status=ApprovalStatus(r["status"]),
+                approver=r["approver"],
+                decision_reason=r["decision_reason"],
+                approval_token=r["approval_token"],
+                created_at=r["created_at"],
+                expires_at=r["expires_at"],
+                decision_at=r["decision_at"],
+                metadata=json.loads(r["metadata"]) if r["metadata"] else {},
+            )
+
+    def get_pending_approvals(self) -> List[ApprovalRecord]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM approvals WHERE status = 'PENDING' ORDER BY created_at DESC")
+            rows = cursor.fetchall()
+            return [
+                ApprovalRecord(
+                    approval_id=r["approval_id"],
+                    incident_id=r["incident_id"],
+                    requested_action=r["requested_action"],
+                    required_level=r["required_level"],
+                    current_level=r["current_level"],
+                    status=ApprovalStatus(r["status"]),
+                    approver=r["approver"],
+                    decision_reason=r["decision_reason"],
+                    approval_token=r["approval_token"],
+                    created_at=r["created_at"],
+                    expires_at=r["expires_at"],
+                    decision_at=r["decision_at"],
+                    metadata=json.loads(r["metadata"]) if r["metadata"] else {},
+                )
+                for r in rows
+            ]

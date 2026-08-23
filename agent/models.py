@@ -30,6 +30,7 @@ class IncidentStatus(str, Enum):
     PATCH_SANDBOX = "PATCH_SANDBOX"
     PATCH_ACCEPTED = "PATCH_ACCEPTED"
     PATCH_REJECTED = "PATCH_REJECTED"
+    WAITING_FOR_APPROVAL = "WAITING_FOR_APPROVAL"
     STAGING_DEPLOYMENT = "STAGING_DEPLOYMENT"
     STAGING_VALIDATING = "STAGING_VALIDATING"
     STAGING_VALIDATED = "STAGING_VALIDATED"
@@ -148,6 +149,10 @@ class Incident(BaseModel):
     # Phase 8 Staging & Rollback fields
     staging_deployment_report: Optional[Dict[str, Any]] = None
     rollback_report: Optional[Dict[str, Any]] = None
+
+    # Phase 9 Autonomy & Approval fields
+    approval_id: Optional[str] = None
+    notifications_sent: List[str] = Field(default_factory=list)
 
     # Lifecycle Timestamps
     created_at: datetime.datetime = Field(

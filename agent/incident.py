@@ -1,24 +1,36 @@
 """
-Dimitri — Self-Healing Server (Phase 6)
-Incident Manager & Autonomous Diagnostics / Patching Coordinator
+Dimitri — Self-Healing Server (Phase 9)
+Autonomous Incident Coordinator & Autonomy Gatekeeper
+Coordinates self-healing recovery, code diagnostics, patch validation, staging, and administrator notifications.
 """
 
 import datetime
 import logging
+import os
 import time
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
-from config import AgentConfig, config as default_config
+from approvals.approval_manager import ApprovalManager
+from config import AgentConfig
+from config import config as default_config
 from diagnostics.diagnosis import CodeDiagnosisEngine
 from diagnostics.evidence import ErrorEvidence
 from metrics import (
+    APPROVAL_APPROVED_TOTAL,
+    APPROVAL_EXPIRED_TOTAL,
+    APPROVAL_REJECTED_TOTAL,
+    APPROVAL_REQUESTS_TOTAL,
+    AUTONOMY_LEVEL_GAUGE,
     CODE_DIAGNOSES_HIGH_CONFIDENCE_TOTAL,
     CODE_DIAGNOSES_LOW_CONFIDENCE_TOTAL,
     CODE_DIAGNOSES_TOTAL,
     CODE_ERRORS_TOTAL,
+    INCIDENT_RESOLUTION_SECONDS,
     INCIDENTS_ACTIVE,
     INCIDENTS_TOTAL,
-    INCIDENT_RESOLUTION_SECONDS,
+    NOTIFICATIONS_FAILED_TOTAL,
+    NOTIFICATIONS_SUCCESSFUL_TOTAL,
+    NOTIFICATIONS_TOTAL,
     PATCHES_GENERATED_TOTAL,
     PATCHES_REJECTED_TOTAL,
     PATCHES_VALIDATED_TOTAL,
@@ -35,8 +47,16 @@ from models import (
     RecoveryAction,
 )
 from monitor import HealthCheckResult
+from notifications.models import NotificationEventType, NotificationSeverity
+from notifications.notifier import EmailNotifier, EmailNotifierProtocol
 from patching.patch_engine import PatchEngine
 from policy import PolicyEngine
+from policy.autonomy import (
+    AutonomyAction,
+    AutonomyLevel,
+    AutonomyPolicyEngine,
+    PolicyDecisionStatus,
+)
 from remediation import RemediationEngine
 from staging.models import DeploymentVerdict
 from staging.pipeline import StagingDeploymentPipeline
@@ -49,7 +69,7 @@ logger = logging.getLogger("dimitri.incident")
 
 
 class IncidentManager:
-    """Coordinates self-healing recovery, code diagnostics, and AI patch generation."""
+    """Coordinates self-healing recovery, code diagnostics, patch lifecycle, and notifications."""
 
     def __init__(
         self,
@@ -62,6 +82,9 @@ class IncidentManager:
         patch_engine: Optional[PatchEngine] = None,
         validation_pipeline: Optional[PatchValidationPipeline] = None,
         staging_pipeline: Optional[StagingDeploymentPipeline] = None,
+        autonomy_policy: Optional[AutonomyPolicyEngine] = None,
+        approval_manager: Optional[ApprovalManager] = None,
+        notifier: Optional[EmailNotifierProtocol] = None,
     ) -> None:
         self.config = agent_config or default_config
         self.storage = storage or SQLiteIncidentStorage(self.config.sqlite_db_path)
@@ -76,6 +99,56 @@ class IncidentManager:
         )
         self.validation_pipeline = validation_pipeline or PatchValidationPipeline()
         self.staging_pipeline = staging_pipeline or StagingDeploymentPipeline()
+
+        # Phase 9: Autonomy & Notifications
+        self.autonomy_policy = autonomy_policy or AutonomyPolicyEngine(
+            current_level=self.config.autonomy_level
+        )
+        self.approval_manager = approval_manager or ApprovalManager(
+            secret_key=self.config.approval_secret_key
+        )
+        self.notifier = notifier or EmailNotifier(
+            smtp_host=self.config.smtp_host,
+            smtp_port=self.config.smtp_port,
+            smtp_username=self.config.smtp_username,
+            smtp_password=self.config.smtp_password,
+            smtp_from=self.config.smtp_from,
+            admin_email=self.config.admin_email,
+            dry_run=self.config.notification_dry_run,
+        )
+
+        AUTONOMY_LEVEL_GAUGE.set(self.autonomy_policy.current_level.value)
+
+    def _notify(
+        self,
+        incident: Incident,
+        event_type: NotificationEventType,
+        severity: NotificationSeverity,
+        description: str,
+        details: Optional[Dict] = None,
+    ) -> None:
+        """Send notification, persist audit record, and update metrics."""
+        try:
+            record = self.notifier.notify(
+                incident_id=incident.incident_id,
+                event_type=event_type,
+                severity=severity,
+                service=incident.service,
+                description=description,
+                details=details,
+            )
+            self.storage.save_notification(record)
+            incident.notifications_sent.append(record.notification_id)
+
+            NOTIFICATIONS_TOTAL.labels(
+                service=incident.service, event_type=event_type.value
+            ).inc()
+            if record.status.value in ("SENT", "DRY_RUN", "THROTTLED"):
+                NOTIFICATIONS_SUCCESSFUL_TOTAL.labels(service=incident.service).inc()
+            elif record.status.value == "FAILED":
+                NOTIFICATIONS_FAILED_TOTAL.labels(service=incident.service).inc()
+        except Exception as exc:
+            logger.error("Failed to send notification for %s: %s", incident.incident_id, exc)
 
     def handle_failure(self, health_result: HealthCheckResult) -> Incident:
         """Route failure to either Code Diagnostics or Infrastructure Recovery."""
@@ -119,6 +192,14 @@ class IncidentManager:
         INCIDENTS_TOTAL.labels(service=service, failure_type="APPLICATION_CODE_ERROR").inc()
         CODE_ERRORS_TOTAL.labels(service=service, exception_type=exc_type).inc()
         logger.warning("Code Error Incident Opened: %s for %s (%s)", incident_id, service, exc_type)
+
+        self._notify(
+            incident,
+            NotificationEventType.CODE_ERROR_DETECTED,
+            NotificationSeverity.WARNING,
+            f"Code error detected: {exc_type} ({exc_msg})",
+            {"exception_type": exc_type, "message": exc_msg, "traceback": raw_tb},
+        )
 
         # 2. Transition to DIAGNOSING & Collect Evidence
         incident.transition_to(new_status=IncidentStatus.DIAGNOSING, event_type="code_diagnosis_started")
@@ -172,6 +253,14 @@ class IncidentManager:
         elif diagnosis.confidence < 0.70:
             CODE_DIAGNOSES_LOW_CONFIDENCE_TOTAL.labels(service=service).inc()
 
+        self._notify(
+            incident,
+            NotificationEventType.CODE_DIAGNOSIS_COMPLETED,
+            NotificationSeverity.INFO,
+            f"Diagnosis completed: {diagnosis.root_cause} in {diagnosis.affected_file}:{diagnosis.affected_line}",
+            {"affected_file": diagnosis.affected_file, "line": diagnosis.affected_line, "confidence": diagnosis.confidence},
+        )
+
         # 5. Formulate Repair Plan & Transition to REPAIR_PROPOSED
         incident.proposed_repair = diagnosis.repair_plan.model_dump()
         incident.recovery_action = RecoveryAction.PROPOSE_CODE_REPAIR
@@ -190,7 +279,7 @@ class IncidentManager:
         )
         self.storage.save_incident(incident)
 
-        # 7. Execute Phase 6 Safe Patch Generation Pipeline
+        # 7. Execute Safe Patch Generation Pipeline
         source_snippet = diagnosis.source_context.formatted_snippet if diagnosis.source_context else ""
         self.generate_patch_for_incident(incident, source_snippet)
 
@@ -200,7 +289,7 @@ class IncidentManager:
         self, incident: Incident, source_snippet: str = ""
     ) -> Incident:
         """
-        Execute Phase 6 AI Patch Generation, Multi-Stage Validation, and Isolated Git Commit.
+        Execute AI Patch Generation, Validation, Autonomy Verification, and Staging.
         """
         service = incident.service
         target_file = incident.source_file or "main.py"
@@ -235,7 +324,6 @@ class IncidentManager:
         )
 
         if patch_result.is_success and patch_result.patch:
-            # Patch Approved
             incident.patch_id = patch_result.patch.patch_id
             incident.patch_branch = patch_result.branch_name
             incident.patch_diff = patch_result.patch.unified_diff
@@ -257,6 +345,14 @@ class IncidentManager:
                 incident.incident_id,
                 patch_result.patch.patch_id,
                 patch_result.branch_name,
+            )
+
+            self._notify(
+                incident,
+                NotificationEventType.PATCH_GENERATED,
+                NotificationSeverity.INFO,
+                f"Patch {patch_result.patch.patch_id} generated on branch {patch_result.branch_name}",
+                {"patch_id": patch_result.patch.patch_id, "branch": patch_result.branch_name},
             )
 
             # Phase 7: Automated Patch Testing & Sandbox Validation
@@ -292,7 +388,51 @@ class IncidentManager:
                 )
                 self.storage.save_incident(incident)
 
-                # Phase 8: Controlled Staging Deployment & Automatic Rollback
+                self._notify(
+                    incident,
+                    NotificationEventType.PATCH_VALIDATION_PASSED,
+                    NotificationSeverity.INFO,
+                    f"Patch {patch_result.patch.patch_id} accepted in sandbox validation",
+                    {"patch_id": patch_result.patch.patch_id},
+                )
+
+                # =====================================================================
+                # PHASE 9 AUTONOMY GATE: Check if DEPLOY_STAGING is permitted
+                # =====================================================================
+                autonomy_decision = self.autonomy_policy.evaluate_action(AutonomyAction.DEPLOY_STAGING)
+                is_approved = self.approval_manager.is_action_approved(incident.incident_id, "DEPLOY_STAGING")
+
+                if autonomy_decision.decision == PolicyDecisionStatus.APPROVAL_REQUIRED and not is_approved:
+                    app_record = self.approval_manager.request_approval(
+                        incident_id=incident.incident_id,
+                        requested_action="DEPLOY_STAGING",
+                        required_level=autonomy_decision.required_level.value,
+                        current_level=autonomy_decision.current_level.value,
+                        timeout_seconds=self.config.approval_timeout_seconds,
+                    )
+                    self.storage.save_approval(app_record)
+                    incident.approval_id = app_record.approval_id
+
+                    incident.transition_to(
+                        new_status=IncidentStatus.WAITING_FOR_APPROVAL,
+                        event_type="waiting_for_staging_approval",
+                        result="APPROVAL_REQUIRED",
+                        details={"approval_id": app_record.approval_id, "required_level": autonomy_decision.required_level.value},
+                    )
+                    self.storage.save_incident(incident)
+
+                    APPROVAL_REQUESTS_TOTAL.labels(service=service, action="DEPLOY_STAGING").inc()
+                    self._notify(
+                        incident,
+                        NotificationEventType.APPROVAL_REQUIRED,
+                        NotificationSeverity.WARNING,
+                        f"Action DEPLOY_STAGING requires human approval (Current Level {autonomy_decision.current_level.value}, Requires Level {autonomy_decision.required_level.value}).",
+                        {"approval_id": app_record.approval_id, "token": app_record.approval_token},
+                    )
+                    logger.info("Incident %s placed in WAITING_FOR_APPROVAL for Staging Deployment.", incident.incident_id)
+                    return incident
+
+                # If allowed or approved, execute Staging Deployment
                 incident.transition_to(
                     new_status=IncidentStatus.STAGING_DEPLOYMENT,
                     event_type="staging_deployment_started",
@@ -300,13 +440,25 @@ class IncidentManager:
                 )
                 self.storage.save_incident(incident)
 
+                self._notify(
+                    incident,
+                    NotificationEventType.STAGING_DEPLOYED,
+                    NotificationSeverity.INFO,
+                    f"Candidate staging deployment initiated for patch {patch_result.patch.patch_id}",
+                )
+
+                # Create isolated workspace for staging deployment build
+                ws = self.patch_engine.git_manager.create_isolated_workspace(incident.incident_id)
+                stg_commit = self.patch_engine.git_manager.apply_patch_and_commit(ws, patch_result.patch)
+
                 staging_report = self.staging_pipeline.run_staging_deployment(
                     incident_id=incident.incident_id,
-                    workspace_path=self.config.app_source_root or "/app_source",
-                    git_commit=val_report.patch_commit or "HEAD",
+                    workspace_path=ws.workspace_path,
+                    git_commit=stg_commit,
                     patch=patch_result.patch,
                     exception_type=incident.exception_type or "UnknownException",
                 )
+                self.patch_engine.git_manager.cleanup_workspace(ws)
                 incident.staging_deployment_report = staging_report.model_dump()
                 if staging_report.rollback_report:
                     incident.rollback_report = staging_report.rollback_report.model_dump()
@@ -318,12 +470,21 @@ class IncidentManager:
                         result="STAGING_VALIDATED",
                         details={"candidate_image": staging_report.candidate_image.image_tag},
                     )
-                    logger.info(
-                        "Incident %s: Staging Deployment VALIDATED (%s)",
-                        incident.incident_id,
-                        staging_report.candidate_image.image_tag,
+                    logger.info("Incident %s: Staging Deployment VALIDATED (%s)", incident.incident_id, staging_report.candidate_image.image_tag)
+                    self._notify(
+                        incident,
+                        NotificationEventType.STAGING_VALIDATED,
+                        NotificationSeverity.INFO,
+                        f"Candidate image {staging_report.candidate_image.image_tag} successfully validated on staging.",
                     )
                 else:
+                    self._notify(
+                        incident,
+                        NotificationEventType.STAGING_FAILED,
+                        NotificationSeverity.ERROR,
+                        f"Staging deployment failed for {staging_report.candidate_image.image_tag}",
+                        {"reasons": staging_report.failure_reasons},
+                    )
                     if staging_report.rollback_report and staging_report.rollback_report.rollback_status == DeploymentVerdict.ROLLBACK_SUCCESS:
                         incident.transition_to(
                             new_status=IncidentStatus.ROLLED_BACK,
@@ -331,10 +492,12 @@ class IncidentManager:
                             result="ROLLED_BACK",
                             details={"restored_image": staging_report.rollback_report.restored_image},
                         )
-                        logger.warning(
-                            "Incident %s: Staging Rolled Back to %s",
-                            incident.incident_id,
-                            staging_report.rollback_report.restored_image,
+                        logger.warning("Incident %s: Staging Rolled Back to %s", incident.incident_id, staging_report.rollback_report.restored_image)
+                        self._notify(
+                            incident,
+                            NotificationEventType.STAGING_ROLLBACK_SUCCEEDED,
+                            NotificationSeverity.INFO,
+                            f"Staging automatically restored to known-good image {staging_report.rollback_report.restored_image}",
                         )
                     else:
                         incident.transition_to(
@@ -343,9 +506,13 @@ class IncidentManager:
                             result="CRITICAL_ESCALATION",
                             details={"reasons": staging_report.failure_reasons},
                         )
-                        logger.critical(
-                            "Incident %s: Critical Escalation - Staging Rollback Failed",
-                            incident.incident_id,
+                        logger.critical("Incident %s: Critical Escalation - Staging Rollback Failed", incident.incident_id)
+                        self._notify(
+                            incident,
+                            NotificationEventType.CRITICAL_ESCALATION,
+                            NotificationSeverity.CRITICAL,
+                            f"Critical Escalation: Staging rollback failed for incident {incident.incident_id}.",
+                            {"reasons": staging_report.failure_reasons},
                         )
             else:
                 incident.transition_to(
@@ -354,14 +521,14 @@ class IncidentManager:
                     result="PATCH_REJECTED",
                     details={"reasons": val_report.failure_reasons},
                 )
-                logger.warning(
-                    "Incident %s: Patch %s REJECTED during sandbox testing: %s",
-                    incident.incident_id,
-                    patch_result.patch.patch_id,
-                    val_report.failure_reasons,
+                logger.warning("Incident %s: Patch %s REJECTED during sandbox testing: %s", incident.incident_id, patch_result.patch.patch_id, val_report.failure_reasons)
+                self._notify(
+                    incident,
+                    NotificationEventType.PATCH_VALIDATION_FAILED,
+                    NotificationSeverity.WARNING,
+                    f"Patch {patch_result.patch.patch_id} failed sandbox validation: {val_report.failure_reasons}",
                 )
         else:
-            # Patch Rejected
             incident.patch_validation_report = patch_result.validation_report.model_dump()
             incident.transition_to(
                 new_status=IncidentStatus.PATCH_REJECTED,
@@ -371,12 +538,18 @@ class IncidentManager:
             )
             PATCHES_REJECTED_TOTAL.labels(service=service).inc()
             logger.warning("Incident %s: Patch REJECTED: %s", incident.incident_id, patch_result.message)
+            self._notify(
+                incident,
+                NotificationEventType.PATCH_VALIDATION_FAILED,
+                NotificationSeverity.WARNING,
+                f"Patch generation rejected: {patch_result.message}",
+            )
 
         self.storage.save_incident(incident)
         return incident
 
     def _handle_infrastructure_failure(self, health_result: HealthCheckResult) -> Incident:
-        """Phase 4 Infrastructure failure handling with container restart."""
+        """Phase 4 Infrastructure failure handling with container restart & Phase 9 autonomy checks."""
         service = "test-app"
         active_incident = self.storage.get_active_incident(service)
 
@@ -402,10 +575,17 @@ class IncidentManager:
             INCIDENTS_ACTIVE.labels(service=service).set(1)
             logger.warning("New Incident Opened: %s for %s", incident_id, service)
 
+            self._notify(
+                active_incident,
+                NotificationEventType.INCIDENT_DETECTED,
+                NotificationSeverity.WARNING,
+                f"Infrastructure failure detected on {service}: {health_result.failure_reason}",
+            )
+
         start_time = time.time()
         incident = active_incident
 
-        if incident.status == IncidentStatus.ESCALATED:
+        if incident.status in (IncidentStatus.ESCALATED, IncidentStatus.WAITING_FOR_APPROVAL):
             return incident
 
         incident.transition_to(new_status=IncidentStatus.DIAGNOSING, event_type="diagnosis_started")
@@ -419,6 +599,45 @@ class IncidentManager:
             details=diagnosis.model_dump(),
         )
         self.storage.save_incident(incident)
+
+        # Autonomy check for Infrastructure recovery (e.g. RESTART_CONTAINER)
+        autonomy_action = (
+            AutonomyAction.RESTART_CONTAINER
+            if diagnosis.recommended_action == RecoveryAction.RESTART_CONTAINER
+            else AutonomyAction.RETRY_HEALTH_CHECK
+        )
+        autonomy_decision = self.autonomy_policy.evaluate_action(autonomy_action)
+        is_approved = self.approval_manager.is_action_approved(incident.incident_id, autonomy_action.value)
+
+        if autonomy_decision.decision == PolicyDecisionStatus.APPROVAL_REQUIRED and not is_approved:
+            app_rec = self.approval_manager.request_approval(
+                incident_id=incident.incident_id,
+                requested_action=autonomy_action.value,
+                required_level=autonomy_decision.required_level.value,
+                current_level=autonomy_decision.current_level.value,
+                timeout_seconds=self.config.approval_timeout_seconds,
+            )
+            self.storage.save_approval(app_rec)
+            incident.approval_id = app_rec.approval_id
+
+            incident.transition_to(
+                new_status=IncidentStatus.WAITING_FOR_APPROVAL,
+                event_type="waiting_for_infrastructure_approval",
+                result="APPROVAL_REQUIRED",
+                details={"approval_id": app_rec.approval_id, "required_level": autonomy_decision.required_level.value},
+            )
+            self.storage.save_incident(incident)
+
+            APPROVAL_REQUESTS_TOTAL.labels(service=service, action=autonomy_action.value).inc()
+            self._notify(
+                incident,
+                NotificationEventType.APPROVAL_REQUIRED,
+                NotificationSeverity.WARNING,
+                f"Action {autonomy_action.value} requires human approval (Current Level {autonomy_decision.current_level.value}, Requires Level {autonomy_decision.required_level.value}).",
+                {"approval_id": app_rec.approval_id, "token": app_rec.approval_token},
+            )
+            logger.info("Incident %s placed in WAITING_FOR_APPROVAL for %s.", incident.incident_id, autonomy_action.value)
+            return incident
 
         policy_decision = self.policy_engine.evaluate_action(
             action=diagnosis.recommended_action,
@@ -435,10 +654,22 @@ class IncidentManager:
             self.storage.save_incident(incident)
             RECOVERIES_FAILED_TOTAL.labels(service=service, action=diagnosis.recommended_action.value).inc()
             INCIDENTS_ACTIVE.labels(service=service).set(0)
+            self._notify(
+                incident,
+                NotificationEventType.INFRASTRUCTURE_RECOVERY_FAILED,
+                NotificationSeverity.ERROR,
+                f"Infrastructure recovery rejected by policy: {policy_decision.reason}",
+            )
             return incident
 
         action = diagnosis.recommended_action
         RECOVERY_ATTEMPTS_TOTAL.labels(service=service, action=action.value).inc()
+        self._notify(
+            incident,
+            NotificationEventType.INFRASTRUCTURE_RECOVERY_STARTED,
+            NotificationSeverity.INFO,
+            f"Remediation action {action.value} started on {service}",
+        )
 
         remediation_result = self.remediation_engine.execute_recovery(incident, action)
         self.storage.save_incident(incident)
@@ -446,6 +677,12 @@ class IncidentManager:
         if incident.status == IncidentStatus.ESCALATED:
             RECOVERIES_FAILED_TOTAL.labels(service=service, action=action.value).inc()
             INCIDENTS_ACTIVE.labels(service=service).set(0)
+            self._notify(
+                incident,
+                NotificationEventType.INFRASTRUCTURE_RECOVERY_FAILED,
+                NotificationSeverity.ERROR,
+                f"Remediation failed: {remediation_result.error_message}",
+            )
             return incident
 
         if not remediation_result.success:
@@ -457,6 +694,12 @@ class IncidentManager:
                 )
                 RECOVERIES_FAILED_TOTAL.labels(service=service, action=action.value).inc()
                 INCIDENTS_ACTIVE.labels(service=service).set(0)
+                self._notify(
+                    incident,
+                    NotificationEventType.INFRASTRUCTURE_RECOVERY_FAILED,
+                    NotificationSeverity.CRITICAL,
+                    f"Max recovery attempts ({self.config.max_recovery_attempts}) exceeded.",
+                )
             self.storage.save_incident(incident)
             return incident
 
@@ -469,6 +712,12 @@ class IncidentManager:
             RECOVERIES_SUCCESSFUL_TOTAL.labels(service=service, action=action.value).inc()
             INCIDENTS_ACTIVE.labels(service=service).set(0)
             logger.info("Incident %s successfully RESOLVED in %.1fs.", incident.incident_id, resolution_seconds)
+            self._notify(
+                incident,
+                NotificationEventType.INFRASTRUCTURE_RECOVERY_SUCCEEDED,
+                NotificationSeverity.INFO,
+                f"Incident {incident.incident_id} successfully resolved via {action.value}.",
+            )
         else:
             if incident.recovery_attempts >= self.config.max_recovery_attempts:
                 incident.transition_to(
@@ -478,6 +727,12 @@ class IncidentManager:
                 )
                 RECOVERIES_FAILED_TOTAL.labels(service=service, action=action.value).inc()
                 INCIDENTS_ACTIVE.labels(service=service).set(0)
+                self._notify(
+                    incident,
+                    NotificationEventType.INFRASTRUCTURE_RECOVERY_FAILED,
+                    NotificationSeverity.ERROR,
+                    f"Verification failed after recovery attempts.",
+                )
             self.storage.save_incident(incident)
 
         return incident
