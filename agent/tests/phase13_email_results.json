@@ -1,0 +1,71 @@
+{
+  "PHASE_13_EMAIL_NOTIFICATION_SYSTEM": {
+    "total_scenarios_verified": 7,
+    "scenarios": {
+      "SCENARIO_1_INFRASTRUCTURE_RECOVERY": {
+        "badge": "RESOLVED",
+        "color": "GREEN",
+        "title": "Your application is healthy again",
+        "is_action_required": false,
+        "html_sample": "scenario_1_infrastructure_resolved.html"
+      },
+      "SCENARIO_2_CODE_ERROR_DIAGNOSED": {
+        "badge": "CODE ERROR DETECTED",
+        "color": "YELLOW",
+        "title": "Application Code Error Diagnosed (KeyError)",
+        "is_action_required": false,
+        "html_sample": "scenario_2_code_error_diagnosed.html"
+      },
+      "SCENARIO_3_APPROVAL_REQUIRED": {
+        "badge": "ACTION REQUIRED",
+        "color": "ORANGE",
+        "title": "Administrator Approval Required for Code Repair",
+        "is_action_required": true,
+        "html_sample": "scenario_3_approval_required.html"
+      },
+      "SCENARIO_4_STAGING_VALIDATED": {
+        "badge": "STAGING VALIDATED",
+        "color": "YELLOW",
+        "title": "Code Repair Validated in Staging Environment",
+        "is_action_required": false,
+        "html_sample": "scenario_4_staging_validated.html"
+      },
+      "SCENARIO_5_PRODUCTION_DEPLOYMENT": {
+        "badge": "DEPLOYMENT SUCCESSFUL",
+        "color": "GREEN",
+        "title": "Production Deployment Validated & Operational",
+        "is_action_required": false,
+        "html_sample": "scenario_5_production_deployment.html"
+      },
+      "SCENARIO_6_PRODUCTION_ROLLBACK": {
+        "badge": "ROLLBACK SUCCESSFUL",
+        "color": "GREEN",
+        "title": "Automatic Rollback Completed Successfully",
+        "is_action_required": false,
+        "html_sample": "scenario_6_production_rollback.html"
+      },
+      "SCENARIO_7_CRITICAL_ESCALATION": {
+        "badge": "CRITICAL",
+        "color": "CRITICAL",
+        "title": "Critical Production Escalation \u2014 Manual Intervention Required",
+        "is_action_required": true,
+        "html_sample": "scenario_7_critical_escalation.html"
+      }
+    },
+    "samples_directory": "/Users/naralanaveen/.gemini/antigravity-ide/scratch/dimitri/agent/tests/phase13_email_samples",
+    "plain_text_conformance": {
+      "seven_questions_order_verified": true,
+      "secret_sanitization_verified": true,
+      "ascii_layout_structured": true
+    },
+    "html_conformance": {
+      "responsive_email_template": true,
+      "accessible_badge_labels": true,
+      "visual_timeline_included": true,
+      "what_changed_matrix_included": true,
+      "action_buttons_configurable": true,
+      "technical_forensic_section_separated": true
+    }
+  },
+  "OVERALL_STATUS": "PASS"
+}

@@ -1,6 +1,6 @@
 """
-Dimitri — Self-Healing Server (Phase 9)
-Administrator Notification Engine & SMTP Dispatcher
+Dimitri — Self-Healing Server (Phase 13)
+Administrator Notification Engine & Dual-Level Incident Communication Dispatcher
 """
 
 import abc
@@ -11,12 +11,14 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Dict, List, Optional
 from notifications.models import (
+    IncidentStory,
     NotificationDeliveryStatus,
     NotificationEventType,
     NotificationRecord,
     NotificationSeverity,
 )
 from notifications.sanitizer import NotificationSanitizer
+from notifications.template_renderer import TemplateRenderer
 
 logger = logging.getLogger("dimitri.notifications.notifier")
 
@@ -38,7 +40,11 @@ class EmailNotifierProtocol(abc.ABC):
 
 
 class EmailNotifier(EmailNotifierProtocol):
-    """Production-grade administrator notification engine with dry-run, deduplication, and retry logic."""
+    """
+    Production-grade administrator notification engine.
+    Renders dual-level (Human Summary + Forensic Details) responsive HTML & Plain Text emails
+    with secret sanitization, deduplication, retry, and dry-run safety.
+    """
 
     def __init__(
         self,
@@ -73,8 +79,10 @@ class EmailNotifier(EmailNotifierProtocol):
         self._recent_events[key] = now
         return False
 
-    def format_subject(self, severity: NotificationSeverity, incident_id: str, event_type: NotificationEventType) -> str:
+    def format_subject(self, severity: NotificationSeverity, incident_id: str, event_type: NotificationEventType, custom_title: Optional[str] = None) -> str:
         clean_event = event_type.value.replace("_", " ").title()
+        if custom_title:
+            return f"[Dimitri][{severity.value}] {custom_title} ({incident_id})"
         return f"[Dimitri][{severity.value}] Incident {incident_id} — {clean_event}"
 
     def format_body(
@@ -86,74 +94,48 @@ class EmailNotifier(EmailNotifierProtocol):
         description: str,
         details: Optional[Dict] = None,
     ) -> str:
-        """Construct clean, structured alert body."""
-        lines = [
-            f"DIMITRI SELF-HEALING SERVER ALERT",
-            f"==================================================",
-            f"Incident ID:    {incident_id}",
-            f"Service:        {service}",
-            f"Event:          {event_type.value}",
-            f"Severity:       {severity.value}",
-            f"Timestamp:      {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}",
-            f"Description:    {description}",
-            f"--------------------------------------------------",
-        ]
-
-        if details:
-            lines.append("DETAILS & CONTEXT:")
-            for k, v in details.items():
-                if k in ("traceback", "stack_trace"):
-                    sanitized_tb = NotificationSanitizer.sanitize(str(v))
-                    lines.append(f"\nTraceback:\n{sanitized_tb}")
-                else:
-                    sanitized_val = NotificationSanitizer.sanitize(str(v))
-                    lines.append(f"  • {k}: {sanitized_val}")
-            lines.append("--------------------------------------------------")
-
-        lines.append("RECOMMENDED ADMINISTRATOR ACTION:")
-        if severity == NotificationSeverity.CRITICAL:
-            lines.append("  Immediate human intervention is required.")
-        elif event_type == NotificationEventType.APPROVAL_REQUIRED:
-            lines.append("  Action requires explicit approval. Review approval token or run Dimitri approval CLI.")
-        elif severity in (NotificationSeverity.ERROR, NotificationSeverity.WARNING):
-            lines.append("  Inspect system status and Grafana dashboards on port 3000.")
-        else:
-            lines.append("  No immediate action required. Dimitri is monitoring system health.")
-
-        return "\n".join(lines)
-
-    def notify(
-        self,
-        incident_id: str,
-        event_type: NotificationEventType,
-        severity: NotificationSeverity,
-        service: str,
-        description: str,
-        details: Optional[Dict] = None,
-    ) -> NotificationRecord:
-        """Dispatch or simulate notification."""
-        dedup_key = f"{incident_id}:{event_type.value}"
-        notification_id = f"NOTIF-{int(time.time())}-{len(self._sent_notifications)+1:04d}"
-
-        subject = self.format_subject(severity, incident_id, event_type)
-        raw_body = self.format_body(incident_id, service, event_type, severity, description, details)
-        sanitized_body = NotificationSanitizer.sanitize(raw_body)
-
-        record = NotificationRecord(
-            notification_id=notification_id,
+        """Constructs plain text body using TemplateRenderer for backward compatibility."""
+        story = TemplateRenderer.build_story_from_incident_data(
             incident_id=incident_id,
             event_type=event_type,
             severity=severity,
-            recipient=self.admin_email,
+            service=service,
+            description=description,
+            details=details,
+        )
+        return TemplateRenderer.render_plain_text(story)
+
+    def notify_story(
+        self,
+        story: IncidentStory,
+        recipient: Optional[str] = None,
+    ) -> NotificationRecord:
+        """Dispatch a fully formed IncidentStory."""
+        target_email = recipient or self.admin_email
+        dedup_key = f"{story.incident_id}:{story.event_type.value}"
+        notification_id = f"NOTIF-{int(time.time())}-{len(self._sent_notifications)+1:04d}"
+
+        subject = self.format_subject(story.severity, story.incident_id, story.event_type, story.incident_title)
+        plain_body = TemplateRenderer.render_plain_text(story)
+        html_body = TemplateRenderer.render_html(story)
+
+        record = NotificationRecord(
+            notification_id=notification_id,
+            incident_id=story.incident_id,
+            event_type=story.event_type,
+            severity=story.severity,
+            recipient=target_email,
             subject=subject,
-            body=sanitized_body,
+            body=plain_body,
+            html_body=html_body,
+            story=story,
             status=NotificationDeliveryStatus.PENDING,
-            metadata=details or {},
+            metadata={"badge_label": story.badge_label, "badge_color": story.badge_color.value},
         )
 
         if self._is_throttled(dedup_key):
             record.status = NotificationDeliveryStatus.THROTTLED
-            logger.info("Notification throttled by cooldown: %s (%s)", subject, incident_id)
+            logger.info("Notification throttled by cooldown: %s (%s)", subject, story.incident_id)
             self._sent_notifications.append(record)
             return record
 
@@ -161,26 +143,31 @@ class EmailNotifier(EmailNotifierProtocol):
             record.status = NotificationDeliveryStatus.DRY_RUN
             record.sent_at = time.time()
             logger.info(
-                "[DRY-RUN NOTIFICATION] To: %s | Subject: %s | Severity: %s",
-                self.admin_email,
+                "[DRY-RUN NOTIFICATION] To: %s | Subject: %s | Badge: %s",
+                target_email,
                 subject,
-                severity.value,
+                story.badge_label,
             )
             self._sent_notifications.append(record)
             return record
 
-        # Real SMTP Delivery with exponential backoff retry
+        # Real SMTP Delivery with exponential backoff retry and multipart HTML/text
         delivered = False
         last_error = ""
 
         for attempt in range(1, self.max_retries + 1):
             record.attempt_count = attempt
             try:
-                msg = MIMEMultipart()
+                msg = MIMEMultipart("alternative")
                 msg["From"] = self.smtp_from
-                msg["To"] = self.admin_email
+                msg["To"] = target_email
                 msg["Subject"] = subject
-                msg.attach(MIMEText(sanitized_body, "plain"))
+
+                # Attach plain text part first, then HTML part (standard multipart/alternative)
+                part1 = MIMEText(plain_body, "plain", "utf-8")
+                part2 = MIMEText(html_body, "html", "utf-8")
+                msg.attach(part1)
+                msg.attach(part2)
 
                 with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=10) as server:
                     if self.smtp_username and self.smtp_password:
@@ -191,7 +178,7 @@ class EmailNotifier(EmailNotifierProtocol):
                 record.status = NotificationDeliveryStatus.SENT
                 record.sent_at = time.time()
                 delivered = True
-                logger.info("Delivered notification %s to %s via SMTP", notification_id, self.admin_email)
+                logger.info("Delivered dual-level notification %s to %s via SMTP", notification_id, target_email)
                 break
 
             except Exception as exc:
@@ -206,3 +193,23 @@ class EmailNotifier(EmailNotifierProtocol):
 
         self._sent_notifications.append(record)
         return record
+
+    def notify(
+        self,
+        incident_id: str,
+        event_type: NotificationEventType,
+        severity: NotificationSeverity,
+        service: str = "test-app",
+        description: str = "",
+        details: Optional[Dict] = None,
+    ) -> NotificationRecord:
+        """Constructs an IncidentStory and dispatches dual-level notification."""
+        story = TemplateRenderer.build_story_from_incident_data(
+            incident_id=incident_id,
+            event_type=event_type,
+            severity=severity,
+            service=service,
+            description=description,
+            details=details,
+        )
+        return self.notify_story(story)

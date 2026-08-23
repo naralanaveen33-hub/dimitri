@@ -1,0 +1,69 @@
+================================================================================
+DIMITRI — SELF-HEALING SERVER
+Status: [CRITICAL] | Severity: CRITICAL
+================================================================================
+INCIDENT:    INC-2026-000107
+TITLE:       Critical Production Escalation — Manual Intervention Required
+APPLICATION: Dimitri Test Application
+ENVIRONMENT: Production
+TIMESTAMP:   2026-08-23 18:01:46 UTC
+--------------------------------------------------------------------------------
+
+--- 1. HUMAN / ADMIN SUMMARY ---
+
+WHAT HAPPENED?
+  An automated recovery or rollback attempt encountered an unrecoverable condition.
+
+WHY DID IT HAPPEN?
+  Rollback container start failed: Docker daemon out of memory error.
+
+WHAT WAS AFFECTED?
+  The test-app production container requires immediate human review.
+
+WHAT CHANGED?
+  Automation halted safely; administrator notification escalated.
+
+WHAT DID DIMITRI DO?
+  ✓ Detected the anomaly
+  ✓ Evaluated system telemetry
+  ✓ Executed automated recovery
+  ✓ Verified operational health
+
+CURRENT STATE:
+  RED — Manual engineer intervention required.
+
+DO I NEED TO DO ANYTHING?
+  Immediate engineer intervention required to investigate container or host state.
+
+ACTIONS:
+  [INVESTIGATE INCIDENT]: http://127.0.0.1:8001/incidents/INC-2026-000107
+  [OPEN DASHBOARD]: http://127.0.0.1:3000
+
+--- 2. INCIDENT TIMELINE ---
+  21:55:00 — Candidate failed [FAILED]
+  21:55:02 — Rollback started [COMPLETED]
+  21:55:05 — Rollback failed [FAILED]
+  21:55:06 — Automation halted & escalated [COMPLETED]
+
+--- 3. WHAT CHANGED (CHANGE MATRIX) ---
+  Change Type:       CRITICAL
+  Before:            Service Unavailable
+  Change Applied:    Rollback Halted (Exceeded Max Attempts: 1)
+  After:             Service Down — Awaiting Human Engineer
+  Production Note:   CRITICAL ALERT — ENGINEER ACTION REQUIRED
+
+--- 4. DIMITRI COMPLETED ACTIONS ---
+  [Detected]  ->  [Diagnosed]  ->  [Recovered]  ->  [Verified]
+
+================================================================================
+TECHNICAL / FORENSIC DETAILS
+================================================================================
+Incident ID:         INC-2026-000107
+Service Name:        test-app
+Environment:         Production
+Severity:            CRITICAL
+Detection Method:    Health Probe / Telemetry
+Container Name:      dimitri-test-app
+Container ID:        N/A
+Docker Image:        N/A
+Image Digest:        N/A

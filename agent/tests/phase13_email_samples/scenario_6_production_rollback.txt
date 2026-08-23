@@ -1,0 +1,68 @@
+================================================================================
+DIMITRI — SELF-HEALING SERVER
+Status: [ROLLBACK SUCCESSFUL] | Severity: INFO
+================================================================================
+INCIDENT:    INC-2026-000106
+TITLE:       Automatic Rollback Completed Successfully
+APPLICATION: Dimitri Test Application
+ENVIRONMENT: Production
+TIMESTAMP:   2026-08-23 18:01:46 UTC
+--------------------------------------------------------------------------------
+
+--- 1. HUMAN / ADMIN SUMMARY ---
+
+WHAT HAPPENED?
+  A candidate deployment encountered a validation or health issue and was rolled back.
+
+WHY DID IT HAPPEN?
+  Dimitri's post-deployment monitor detected an anomaly and triggered automatic recovery.
+
+WHAT WAS AFFECTED?
+  The candidate deployment in Production was halted.
+
+WHAT CHANGED?
+  The previous known-good image version was restored.
+
+WHAT DID DIMITRI DO?
+  ✓ Detected the anomaly
+  ✓ Evaluated system telemetry
+  ✓ Executed automated recovery
+  ✓ Verified operational health
+
+CURRENT STATE:
+  GREEN — Known-good version restored and operational.
+
+DO I NEED TO DO ANYTHING?
+  No immediate action required. Review the failed candidate diagnostic dossier.
+
+ACTIONS:
+  [VIEW FAILED DEPLOYMENT]: http://127.0.0.1:8001/deployments/INC-2026-000106
+  [VIEW INCIDENT]: http://127.0.0.1:8001/incidents/INC-2026-000106
+
+--- 2. INCIDENT TIMELINE ---
+  21:50:00 — Candidate deployed [COMPLETED]
+  21:50:02 — Initial probe failed (503) [FAILED]
+  21:50:03 — Automatic rollback initiated [COMPLETED]
+  21:50:06 — Known-good image restored [COMPLETED]
+  21:50:08 — Health verified (HTTP 200) [COMPLETED]
+
+--- 3. WHAT CHANGED (CHANGE MATRIX) ---
+  Change Type:       ROLLBACK
+  Before:            Broken Candidate Release Deployed
+  Change Applied:    Restored Known-Good Revision (dimitri-app:repair-inc-2026-000105-4f8cde93)
+  After:             Known-Good Version Operational (HTTP 200)
+  Production Note:   RESTORED PREVIOUS STABLE REVISION
+
+--- 4. DIMITRI COMPLETED ACTIONS ---
+  [Detected]  ->  [Diagnosed]  ->  [Recovered]  ->  [Verified]
+
+================================================================================
+TECHNICAL / FORENSIC DETAILS
+================================================================================
+Incident ID:         INC-2026-000106
+Service Name:        test-app
+Environment:         Production
+Severity:            INFO
+Detection Method:    Health Probe / Telemetry
+Deployment ID:       PROD-DEP-1787504940-88129B
+Rollback ID:         PROD-RB-1787504950-D5ABF2
