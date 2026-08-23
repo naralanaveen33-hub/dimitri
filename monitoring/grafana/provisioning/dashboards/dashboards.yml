@@ -1,0 +1,15 @@
+# ==============================================================================
+# Dimitri Self-Healing Server - Grafana Dashboard Provider Config (Phase 3)
+# ==============================================================================
+
+apiVersion: 1
+
+providers:
+  - name: "Dimitri Dashboards"
+    orgId: 1
+    folder: "Dimitri"
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /etc/grafana/dashboards

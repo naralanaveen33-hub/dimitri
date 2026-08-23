@@ -1,0 +1,31 @@
+# ==============================================================================
+# Dimitri Self-Healing Server - Prometheus Configuration (Phase 4)
+# ==============================================================================
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Raspberry Pi / Host node metrics (CPU, RAM, Disk, Network, Load)
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # Dimitri Test Application Workload metrics & health state
+  - job_name: "test-app"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["test-app:8000"]
+
+  # Dimitri Self-Healing Agent metrics & incident telemetry
+  - job_name: "dimitri-agent"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["agent:8001"]

@@ -1,0 +1,193 @@
+# ==============================================================================
+# Dimitri Self-Healing Server - Docker Compose Specification (Phase 4)
+# ==============================================================================
+# Services:
+# - test-app: Monitored FastAPI application workload with /metrics endpoint
+# - recovery-helper: Minimal isolated helper exposing ONLY /services/test-app/restart
+# - agent: Autonomous Dimitri Self-Healing Daemon (NO Docker socket mounted)
+# - node-exporter: Host hardware and system metrics collector
+# - prometheus: Metrics storage and telemetry scraper
+# - grafana: Real-time visualization dashboard and incident monitoring
+#
+# Security Guardrails:
+# - Dimitri Agent runs as unprivileged user without Docker socket access.
+# - Recovery Helper is strictly isolated and allows ONLY predefined service restarts.
+# - Grafana anonymous admin access is REMOVED (safe local authentication).
+# - All host ports strictly bound to 127.0.0.1 (zero public internet exposure).
+# ==============================================================================
+
+name: dimitri-core
+
+networks:
+  dimitri-network:
+    driver: bridge
+    internal: false
+
+volumes:
+  dimitri-data:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
+
+services:
+  # 1. Monitored Workload: Dimitri Test Application
+  test-app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    image: dimitri-test-app:latest
+    container_name: dimitri-test-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    environment:
+      - APP_PORT=8000
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ENABLE_FAILURE_SIMULATION=${ENABLE_FAILURE_SIMULATION:-true}
+    networks:
+      - dimitri-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; sys_exit = 0 if urllib.request.urlopen('http://127.0.0.1:8000/health').getcode() == 200 else 1; exit(sys_exit)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 3s
+    security_opt:
+      - no-new-privileges:true
+
+  # 2. Narrowly Scoped Recovery Helper (Security Boundary)
+  # Only this microservice interacts with Docker daemon to restart test-app
+  recovery-helper:
+    build:
+      context: ./agent/recovery_helper
+      dockerfile: Dockerfile
+    image: dimitri-recovery-helper:latest
+    container_name: dimitri-recovery-helper
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - dimitri-network
+    security_opt:
+      - no-new-privileges:true
+
+  # 3. Dimitri Autonomous Self-Healing Agent
+  # CRITICAL SECURITY RULE: No Docker socket mounted into agent container
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    image: dimitri-agent:latest
+    container_name: dimitri-agent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      - DIMITRI_POLL_INTERVAL=5.0
+      - DIMITRI_MAX_RECOVERY_ATTEMPTS=3
+      - DIMITRI_COOLDOWN_SECONDS=5.0
+      - DIMITRI_STABILITY_PERIOD_SECONDS=6.0
+      - DIMITRI_TEST_APP_URL=http://test-app:8000
+      - DIMITRI_PROMETHEUS_URL=http://prometheus:9090
+      - DIMITRI_RECOVERY_HELPER_URL=http://recovery-helper:8080
+      - DIMITRI_SQLITE_DB_PATH=/app/data/incidents.db
+      - DIMITRI_AGENT_METRICS_PORT=8001
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - dimitri-data:/app/data
+    networks:
+      - dimitri-network
+    depends_on:
+      - test-app
+      - recovery-helper
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; sys_exit = 0 if urllib.request.urlopen('http://localhost:8001/health').getcode() == 200 else 1; exit(sys_exit)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 3s
+    security_opt:
+      - no-new-privileges:true
+
+  # 4. Host Metrics Exporter: Node Exporter
+  node-exporter:
+    image: prom/node-exporter:v1.8.1
+    container_name: dimitri-node-exporter
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9100:9100"
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks:
+      - dimitri-network
+    security_opt:
+      - no-new-privileges:true
+
+  # 5. Time-Series Telemetry Engine: Prometheus
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: dimitri-prometheus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - dimitri-network
+    depends_on:
+      - test-app
+      - node-exporter
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/healthy || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+
+  # 6. Visualization & Dashboards: Grafana
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: dimitri-grafana
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/dimitri_system_health.json
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+    networks:
+      - dimitri-network
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
