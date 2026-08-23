@@ -1,0 +1,38 @@
+{
+  "TEST_1_POSITIVE": {
+    "incident_id": "INC-E2E-POS-001",
+    "baseline_commit": "161bba6987f79b1a7f035b42f210b0ebcc82b17a",
+    "repair_commit": "dd565bd893ab320cdf98af0f6256b4b0269c2bbf",
+    "branch_name": "fix/incident-INC-E2E-POS-001-60c7b4",
+    "regression_before": "FAIL (KeyError: 'target_account_id')",
+    "regression_after": "PASS (Defect resolved)",
+    "docker_image_id": "sha256:efe854145187b12ec5ec8fb672d630db430c382789db510ffe2f9c8641b8cf18",
+    "docker_image_tag": "dimitri-repair-inc-e2e-pos-001:dd565bd8",
+    "sandbox_container_id": "dimitri-repair-sandbox-inc-e2e-pos-001",
+    "health_result": "PASS",
+    "unit_test_results": "8/8 PASSED (PASS)",
+    "validation_result": "PATCH_ACCEPTED",
+    "cleanup_result": "CLEANUP_SUCCESS (Container removed, workspace removed, branch preserved)",
+    "prod_source_status": "UNCHANGED (0 diff lines in app/)",
+    "main_branch_status": "UNCHANGED (Active branch: main)",
+    "deployment_status": "NO_DEPLOYMENT (Container ID remains 1aad8c8b1965)"
+  },
+  "TEST_2_NEGATIVE": {
+    "incident_id": "INC-E2E-NEG-002",
+    "baseline_commit": "161bba6987f79b1a7f035b42f210b0ebcc82b17a",
+    "repair_commit": "c429452e751159df7aa77dee3b79ce01b7bcd092",
+    "branch_name": "fix/incident-INC-E2E-NEG-002-39480a",
+    "regression_before": "N/A (Defect simulated)",
+    "regression_after": "FAIL (Unit test failed on /health status assertion)",
+    "docker_image_id": "SKIPPED (Failed at Stage 2 Unit Tests)",
+    "sandbox_container_id": "SKIPPED (Failed before Docker build)",
+    "health_result": "FAIL (Expected 'healthy', received 'unhealthy_simulated_broken_patch')",
+    "test_results": "1 FAILED / 7 PASSED (FAIL)",
+    "validation_result": "PATCH_REJECTED",
+    "rejection_reason": "unit_tests: Unit test execution failed (Exit 1) (AssertionError: 'unhealthy_simulated_broken_patch' != 'healthy')",
+    "cleanup_result": "CLEANUP_SUCCESS (Workspace detached, repair branch fix/incident-INC-E2E-NEG-002-39480a preserved for review)",
+    "prod_source_status": "UNCHANGED (0 diff lines in app/)",
+    "main_branch_status": "UNCHANGED (Active branch: main)",
+    "deployment_status": "NO_DEPLOYMENT (Container ID remains 1aad8c8b1965)"
+  }
+}
